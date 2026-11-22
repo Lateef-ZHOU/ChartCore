@@ -1,3 +1,9 @@
+## 2026-11-22：二维谱可携带附加列值映射（用户定）
+
+`Grid2D` 增加可省略的第三映射类型，DAQ 使用 `Grid2D<Range, Frequency, Wind>` 将频率轴与对应的下标到风速映射绑定。容器只保存类型，不增加实例数据；普通二维绘图继续使用两参数形式，`SurfaceItem` 对三种形式使用同一接收入口。
+
+验证：ChartCore Release 构建通过，CTest 4/4。
+
 ## 2026-11-22：世界指向历史归绘图类型（用户定）
 
 `WorldPoseHistory` 与 `WorldPoseHistoryPtr` 从 FamilyCore 的 `GimbalModel.h` 原样迁入 `ChartTypes.h`。角度图仍是历史生产者，QML 登记和仿真采样链继续使用同一类型；容器策略后续随绘图库框架统一整理，本轮只调整归属。
