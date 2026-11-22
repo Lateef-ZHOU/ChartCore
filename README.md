@@ -1,3 +1,9 @@
+## 2026-11-22：单调 Mapping 支持逆映射（用户定）
+
+`LinearMapping` 与 `NonLinearMapping` 新增 `indexAt(coordinate)`，返回坐标对应的分数下标；非单调 `TableMapping` 不提供反查。线性映射将小步长视为常数映射并返回 0，否则按公式反算并钳到 `[0,N]`；非均匀映射先判域外，按首尾距离取端点，域内按单调方向二分。`MonotonicMappingLike` 单独表达该能力。
+
+验证：ChartCore Release 构建通过，CTest 4/4。
+
 ## 2026-11-22：Mapping 自带分数下标插值（用户定）
 
 `LinearMapping`、`NonLinearMapping`、`TableMapping` 统一提供 `interpolate(double)`，在相邻点间线性插值，越界取端点，非有限输入返回 NaN；`MappingLike` 同步纳入该接口。各算法不再重复实现分数下标插值。
