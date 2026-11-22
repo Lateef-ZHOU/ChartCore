@@ -1,3 +1,9 @@
+## 2026-11-22：Mapping 自带分数下标插值（用户定）
+
+`LinearMapping`、`NonLinearMapping`、`TableMapping` 统一提供 `interpolate(double)`，在相邻点间线性插值，越界取端点，非有限输入返回 NaN；`MappingLike` 同步纳入该接口。各算法不再重复实现分数下标插值。
+
+验证：ChartCore Release 构建通过，CTest 4/4。
+
 ## 2026-11-22：二维谱可携带附加列值映射（用户定）
 
 `Grid2D` 增加可省略的第三映射类型，DAQ 使用 `Grid2D<Range, Frequency, Wind>` 将频率轴与对应的下标到风速映射绑定。容器只保存类型，不增加实例数据；普通二维绘图继续使用两参数形式，`SurfaceItem` 对三种形式使用同一接收入口。
