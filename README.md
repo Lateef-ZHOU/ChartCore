@@ -1,3 +1,7 @@
+## 2026-11-25：共享一维数组的只读存储
+
+`Array1D::shareValues(frame)` 返回底层定长数组的只读共享指针。它和原帧使用同一控制块，最后一个持有者释放时才销毁数组。空帧返回空指针。
+
 ## 2026-11-22：单调 Mapping 支持逆映射（用户定）
 
 `LinearMapping` 与 `NonLinearMapping` 新增 `indexAt(coordinate)`，返回坐标对应的分数下标；非单调 `TableMapping` 不提供反查。线性映射将小步长视为常数映射并返回 0，否则按公式反算并钳到 `[0,N]`；非均匀映射先判域外，按首尾距离取端点，域内按单调方向二分。`MonotonicMappingLike` 单独表达该能力。

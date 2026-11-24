@@ -2,6 +2,7 @@
 #include <array>
 #include <chrono>
 #include <cstddef>
+#include <memory>
 #include <span>
 
 #include "AxisMapping.h"
@@ -34,6 +35,10 @@ public:
     using Base::size;
     using Base::begin;
     using Base::end;
+
+    // 数组子对象与原帧共用控制块，最后一份只读引用释放时才销毁原帧。
+    [[nodiscard]] static std::shared_ptr<const Base> shareValues(const std::shared_ptr<const Array1D> &frame) noexcept
+    { return {frame, frame.get()}; }
 
     static constexpr Axis axis{};
 };

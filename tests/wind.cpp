@@ -1,4 +1,6 @@
 #include "DataArrays.h"
+#include <array>
+#include <concepts>
 #include <span>
 #include <utility>
 #include <optional>
@@ -138,6 +140,22 @@ Q_SIGNALS:
     void fixedColumn(FixedFramePtr frame);
 };
 
+static void sharedArrayStorage()
+{
+    using Frame = Array1D<QmlRange>;
+    auto frame = filled<Frame>(7.5);
+    const std::weak_ptr<const Frame> lifetime = frame;
+    auto values = Frame::shareValues(frame);
+    static_assert(std::same_as<decltype(values), std::shared_ptr<const std::array<double, QmlRange::count>>>);
+    check(values && values->data() == &(*frame)[0], "shared values must point to the original array");
+    check(!frame.owner_before(values) && !values.owner_before(frame), "array and frame must share ownership");
+    frame.reset();
+    check(!lifetime.expired() && values->back() == 7.5, "shared array must keep the frame alive");
+    values.reset();
+    check(lifetime.expired(), "last array share must release the frame");
+    check(!Frame::shareValues({}), "missing frame must yield an empty array share");
+}
+
 static void thinning()
 {
     std::mt19937 rng(8317);
@@ -204,6 +222,7 @@ int main(int argc, char **argv)
     format.setSamples(4);
     QSurfaceFormat::setDefaultFormat(format);
     QGuiApplication app(argc, argv);
+    sharedArrayStorage();
     thinning();
     const auto now = std::chrono::system_clock::now();
     const double nan = std::numeric_limits<double>::quiet_NaN();
