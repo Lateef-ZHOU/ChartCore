@@ -9,7 +9,7 @@
 #include "AxisMapping.h"
 #include "Matrix.h"
 #include "ObjectPolicy.h"
-#include "WallClockElement.h"
+#include "WallClockHistory.h"
 
 // ============================================================
 // DataArrays.h —— 绘图库提供的抽象数据容器：一维、二维、带墙钟时间的一维。
