@@ -562,12 +562,12 @@ public:
         }
         else if (!(profile->scale > 0.0) || !std::isfinite(heightAt(*profile, values.size() - 1))) return;
         const RxTime at = *profile;
-        if (!history_->append(std::move(profile))) return;
+        if (!history_->append({at, std::move(profile)})) return;
         columnAccepted(at);
     }
 protected:
     int columnCount() const override { return static_cast<int>(history_->size()); }
-    RxTime columnTime(int i) const override { return *history_->at(i); }
+    RxTime columnTime(int i) const override { return history_->at(i); }
     double columnStart(int i) const override { return heightAt(*history_->at(i), static_cast<std::size_t>(rangeMask())); }
     double columnStep(int i) const override
     {
@@ -590,7 +590,6 @@ protected:
     { return history_->at(i)->values().subspan(rangeMask()); }
     void resetHistory(std::size_t capacity) override { history_ = std::make_unique<History>(capacity); }
 private:
-    using History = WallClockHistory<std::shared_ptr<const Frame>,
-        [](const std::shared_ptr<const Frame> &profile) -> const RxTime & { return *profile; }>;
+    using History = WallClockHistory<WallClockElement<std::shared_ptr<const Frame>>>;
     std::unique_ptr<History> history_; // 构造期间由 configure → resetHistory 按实际容量分配。
 };

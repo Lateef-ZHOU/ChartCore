@@ -1,6 +1,6 @@
 ## 2026-11-26：风廓线帧（用户定）
 
-`TimedArray1D<Range>` 直接公开继承定长风矢量数组和 `std::chrono::system_clock::time_point`。数组长度由距离映射确定，构建时按层填写，缺测用 `std::nullopt`，静风用零向量。风羽图接收整帧的只读共享指针，以测量时刻将其放入历史；高度按各帧的距离映射乘以缩放系数计算。
+`TimedArray1D<Range>` 直接公开继承定长风矢量数组和 `std::chrono::system_clock::time_point`。数组长度由距离映射确定，构建时按层填写，缺测用 `std::nullopt`，静风用零向量。风羽图入环时将测量时刻和原帧的只读共享指针组成 `WallClockElement`；高度按各帧的距离映射乘以缩放系数计算。角度图的时间环同样使用 `WallClockElement`，载荷为空，四个角值存于下标对齐的曲线中。
 
 ## 2026-11-25：共享一维数组的只读存储
 

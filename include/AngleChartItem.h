@@ -10,6 +10,7 @@
 #include <limits>
 #include <cmath>
 #include <utility>
+#include <variant>
 #include <QDateTime>
 #include <QObject>
 #include <QQuickItem>
@@ -85,7 +86,7 @@ public:
     Q_INVOKABLE void append(const RxTime at, const double pan, const double tilt, const double azimuth, const double elevation)
     {
         // 时间未入环时四条曲线也不追加，保持逐项对应和原始时间精度。
-        if (!times_->append(at))
+        if (!times_->append(TimeSample{at}))
             return;
         const double tSec = std::chrono::duration<double>(at.time_since_epoch()).count();
         const std::array<double, kCurveCount> values{pan, tilt, azimuth, elevation};
@@ -173,6 +174,8 @@ protected:
     }
 
 private:
+    using TimeSample = WallClockElement<std::monostate>;
+    using TimeHistory = WallClockHistory<TimeSample>;
     static constexpr int kCurveCount = 4;
     // 环长按 1.1 × 历史时长 ÷ 回显间隔计算；显示窗与历史保留时长分开，由官邸一次交入。
     // 缺省历史时长等于显示窗；生产云台保留一小时，覆盖虚拟卡最长累积。
@@ -189,8 +192,8 @@ private:
         intervalSeconds_ = interval;
         historySeconds_ = history;
         kMaxPoints = static_cast<int>(capacity);
-        auto resized = std::make_unique<WallClockHistory<RxTime, std::identity{}>>(static_cast<std::size_t>(kMaxPoints));
-        for (const auto at : *times_) resized->append(at);
+        auto resized = std::make_unique<TimeHistory>(static_cast<std::size_t>(kMaxPoints));
+        for (const auto &sample : *times_) resized->append(sample);
         times_ = std::move(resized);
         // 创建期再次配置时也保留已有点，并维持时间环与曲线的下标对应。
         for (auto &curve : series_)
@@ -199,8 +202,8 @@ private:
     }
     const QList<Series> &series() const override { return series_; }
     QList<Series> series_;
-    std::unique_ptr<WallClockHistory<RxTime, std::identity{}>> times_ =
-        std::make_unique<WallClockHistory<RxTime, std::identity{}>>(1); // 与四条曲线同进同删；角度直接读曲线。
+    std::unique_ptr<TimeHistory> times_ =
+        std::make_unique<TimeHistory>(1); // 与四条曲线同进同删；角度直接读曲线。
     int kMaxPoints = 0;
     double intervalSeconds_ = 0;
     double historySeconds_ = 0;
