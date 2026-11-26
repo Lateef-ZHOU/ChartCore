@@ -54,13 +54,12 @@ public:
     using Wind2DItem::thin;
 };
 // 测试绘图的最小帧契约，刻意允许运行时非法网格；真实静态帧另有排队测试。
-struct ChartFrameFixture {
-    const std::chrono::system_clock::time_point at;
+struct ChartFrameFixture : public RxTime {
     const double first, spacing;
     const std::vector<std::optional<LinAlg::Vec3>> winds;
     ChartFrameFixture(std::chrono::system_clock::time_point time, double firstValue, double spacingValue,
         std::vector<std::optional<LinAlg::Vec3>> data)
-        : at(time), first(firstValue), spacing(spacingValue), winds(std::move(data)) {}
+        : RxTime(time), first(firstValue), spacing(spacingValue), winds(std::move(data)) {}
     DISABLE_COPY_MOVE(ChartFrameFixture)
     auto values() const & noexcept { return std::span<const std::optional<LinAlg::Vec3>>(winds); }
     auto values() const && = delete;
@@ -97,7 +96,7 @@ public:
     }
 };
 using FixedRange = LinearMapping<10.0, 15.0, 3>;
-using FixedFrame = TimedArray1D<FixedRange, std::optional<LinAlg::Vec3>>;
+using FixedFrame = TimedArray1D<FixedRange>;
 using FixedFramePtr = std::shared_ptr<const FixedFrame>;
 class FixedBarbProbe : public WindBarbItem<FixedFrame>
 {

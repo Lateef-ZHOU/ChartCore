@@ -3,23 +3,20 @@
 #include <chrono>
 #include <cstddef>
 #include <memory>
+#include <optional>
 #include <span>
 
 #include "AxisMapping.h"
+#include "Matrix.h"
 #include "ObjectPolicy.h"
+#include "WallClockElement.h"
 
 // ============================================================
 // DataArrays.h —— 绘图库提供的抽象数据容器：一维、二维、带墙钟时间的一维。
 //
-// 容器的维度由映射类型确定，元素类型由调用方给出；容器不解释业务含义。
+// 维度由映射类型确定。一维、二维数组可定制元素类型；风廓线帧固定使用可缺测的 ENU 风矢量。
 // 数组尺寸在类型上固定，帧不占实例空间存规格；一律禁止复制与移动。
 // ============================================================
-
-// 帧的时间必须在类型上不可变；通用 WallClockElement 的时间提取契约不变。
-template<class Frame>
-concept ImmutableWallClockFrame = requires {
-    requires std::same_as<decltype(Frame::at), const std::chrono::system_clock::time_point>;
-};
 
 // 一维数组：每个轴点一个元素。
 template<MappingLike Axis, class T = double>
@@ -74,35 +71,26 @@ public:
     static constexpr ColumnAxis columnAxis{};
 };
 
-// 带墙钟时间的一维数组：位置 = 轴坐标 × 运行时缩放（例如剖面的 sin 仰角），
-// 容器只认缩放，不解释它从哪来。
-template<MappingLike Axis, class T>
-class TimedArray1D : public std::array<T, static_cast<std::size_t>(Axis::count)>
+// 每个距离点对应一份可缺测的风矢量，高度为距离坐标乘以本帧的缩放系数。
+template<MappingLike Range>
+class TimedArray1D : public WallClockElement<std::array<std::optional<LinAlg::Vec3>, static_cast<std::size_t>(Range::count)>>
 {
-    using Base = std::array<T, static_cast<std::size_t>(Axis::count)>;
+    using Winds = std::array<std::optional<LinAlg::Vec3>, static_cast<std::size_t>(Range::count)>;
 public:
-    using AxisType = Axis;
-
-    const std::chrono::system_clock::time_point at;
+    using AxisType = Range;
     const double scale;
 
     constexpr TimedArray1D(std::chrono::system_clock::time_point time, double scaleValue) noexcept
-        : Base{}, at(time), scale(scaleValue) {}
+        : WallClockElement<Winds>(time), scale(scaleValue) {}
     DISABLE_COPY_MOVE(TimedArray1D)
 
-    using Base::operator[];
-    using Base::size;
-    using Base::begin;
-    using Base::end;
-    using Base::fill;
+    [[nodiscard]] double position(const std::size_t index) const noexcept { return Range::at(index) * scale; }
+    [[nodiscard]] double start() const noexcept { return Range::at(0) * scale; }
+    [[nodiscard]] double step() const noexcept requires (Range::uniform) { return Range::step * scale; }
 
-    [[nodiscard]] double position(const std::size_t index) const noexcept { return Axis::at(index) * scale; }
-    [[nodiscard]] double start() const noexcept { return Axis::at(0) * scale; }
-    [[nodiscard]] double step() const noexcept requires (Axis::uniform) { return Axis::step * scale; }
-
-    [[nodiscard]] std::span<const T, static_cast<std::size_t>(Axis::count)> values() const & noexcept
-    { return std::span<const T, static_cast<std::size_t>(Axis::count)>(this->data(), this->size()); }
+    [[nodiscard]] std::span<const std::optional<LinAlg::Vec3>, static_cast<std::size_t>(Range::count)> values() const & noexcept
+    { return static_cast<const Winds &>(*this); }
     auto values() const && = delete;
 
-    static constexpr Axis axis{};
+    static constexpr Range axis{};
 };

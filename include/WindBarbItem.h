@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <concepts>
 #include <cstddef>
 #include <limits>
 #include <optional>
@@ -525,7 +526,7 @@ private:
 // ============================================================
 
 // 模板历史保存具体原帧；Qt 可调用入口和类型登记由消费它的官邸提供。
-template<ImmutableWallClockFrame Frame>
+template<std::derived_from<RxTime> Frame>
 class WindBarbItem : public WindBarbChart
 {
 
@@ -560,13 +561,13 @@ public:
                 || !std::isfinite(heightAt(*profile, values.size() - 1))) return;
         }
         else if (!(profile->scale > 0.0) || !std::isfinite(heightAt(*profile, values.size() - 1))) return;
-        const auto at = profile->at;
+        const RxTime at = *profile;
         if (!history_->append(std::move(profile))) return;
         columnAccepted(at);
     }
 protected:
     int columnCount() const override { return static_cast<int>(history_->size()); }
-    RxTime columnTime(int i) const override { return history_->at(i)->at; }
+    RxTime columnTime(int i) const override { return *history_->at(i); }
     double columnStart(int i) const override { return heightAt(*history_->at(i), static_cast<std::size_t>(rangeMask())); }
     double columnStep(int i) const override
     {
@@ -590,6 +591,6 @@ protected:
     void resetHistory(std::size_t capacity) override { history_ = std::make_unique<History>(capacity); }
 private:
     using History = WallClockHistory<std::shared_ptr<const Frame>,
-        [](const std::shared_ptr<const Frame> &profile) { return profile->at; }>;
+        [](const std::shared_ptr<const Frame> &profile) -> const RxTime & { return *profile; }>;
     std::unique_ptr<History> history_; // 构造期间由 configure → resetHistory 按实际容量分配。
 };
