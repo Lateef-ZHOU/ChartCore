@@ -19,7 +19,7 @@
 
 // 一维数组：每个轴点一个元素。
 template<MappingLike Axis, class T = double>
-class Array1D : private std::array<T, static_cast<std::size_t>(Axis::count)>
+class Array1D final : private std::array<T, static_cast<std::size_t>(Axis::count)>
 {
     using Base = std::array<T, static_cast<std::size_t>(Axis::count)>;
 public:
@@ -42,7 +42,7 @@ public:
 // 二维数组：行轴逐行、列轴逐列，行主序；行视图只从左值借用，不保活原数组。
 // 第三类型可携带列方向的附加静态值映射（如频点到风速），容器只保存类型、不解释或实例化它。
 template<MappingLike RowAxis, MappingLike ColumnAxis, class Wind = void, class T = double>
-class Grid2D : private std::array<T, static_cast<std::size_t>(RowAxis::count) * static_cast<std::size_t>(ColumnAxis::count)>
+class Grid2D final : private std::array<T, static_cast<std::size_t>(RowAxis::count) * static_cast<std::size_t>(ColumnAxis::count)>
 {
     using Base = std::array<T, static_cast<std::size_t>(RowAxis::count) * static_cast<std::size_t>(ColumnAxis::count)>;
 public:
@@ -72,7 +72,7 @@ public:
 
 // 每个距离点对应一份可缺测的风矢量，高度为距离坐标乘以本帧的缩放系数。
 template<MappingLike Range>
-class TimedArray1D : public std::array<std::optional<LinAlg::Vec3>, static_cast<std::size_t>(Range::count)>,
+class TimedArray1D final : public std::array<std::optional<LinAlg::Vec3>, static_cast<std::size_t>(Range::count)>,
                      public std::chrono::system_clock::time_point
 {
     using Winds = std::array<std::optional<LinAlg::Vec3>, static_cast<std::size_t>(Range::count)>;
