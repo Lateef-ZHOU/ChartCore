@@ -1,3 +1,7 @@
+## 通用映射与二维网格的归属
+
+绘图直接使用 Algorithm 的 `AxisMapping.h` 和 `Grid2D.h`。现有二维谱接收和绘图接口继续使用相同的网格类型。一维数组及风廓线帧仍由 `DataArrays.h` 提供。
+
 ## 2026-11-26：风廓线帧（用户定）
 
 `TimedArray1D<Range>` 直接公开继承定长风矢量数组和 `std::chrono::system_clock::time_point`。数组长度由距离映射确定，构建时按层填写，缺测用 `std::nullopt`，静风用零向量。风羽图入环时将测量时刻和原帧的只读共享指针组成 `WallClockElement`；高度按各帧的距离映射乘以缩放系数计算。角度图的时间环同样使用 `WallClockElement`，载荷为空，四个角值存于下标对齐的曲线中。

@@ -8,7 +8,7 @@
 #include "SurfaceAxes.h"
 #include "SurfaceData.h"
 #include "DAQChartSpecification.h"
-#include "DataArrays.h"
+#include "Grid2D.h"
 #include <QColor>
 #include <QFile>
 #include <QMouseEvent>
