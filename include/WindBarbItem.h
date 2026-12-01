@@ -533,7 +533,8 @@ class WindBarbItem : public WindBarbChart
 {
 
     static constexpr bool uniformGrid = [] {
-        if constexpr (requires { Frame::axis.uniform; }) return Frame::axis.uniform;
+        if constexpr (requires { requires MappingLike<typename Frame::AxisType>; })
+            return LinearMappingLike<typename Frame::AxisType>;
         else return true;
     }();
 

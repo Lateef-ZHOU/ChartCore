@@ -26,7 +26,7 @@ public:
 
     [[nodiscard]] double position(const std::size_t index) const noexcept { return axis.at(index) * scale; }
     [[nodiscard]] double start() const noexcept { return axis.at(0) * scale; }
-    [[nodiscard]] double step() const noexcept requires (Range::uniform) { return Range::step * scale; }
+    [[nodiscard]] double step() const noexcept requires LinearMappingLike<Range> { return Range::step * scale; }
 
     [[nodiscard]] std::span<const std::optional<LinAlg::Vec3>, static_cast<std::size_t>(Range::count)> values() const & noexcept
     { return static_cast<const Winds &>(*this); }

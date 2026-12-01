@@ -134,7 +134,7 @@ private:
         const int mask = Range::count - rowCount_; // 遮蔽是绘图配置：图上第 0 门对应模型第 mask 门
         const std::span<const double> visible = data.subspan(static_cast<std::size_t>(mask));
         if (visible.size() != static_cast<std::size_t>(rowCount_)) return;
-        if constexpr (Range::uniform)
+        if constexpr (LinearMappingLike<Range>)
         {
             if (!edges_.empty() || rangeStart_ != (mask == 0 ? Range::start : 0.0)
                 || Range::step != distPerBin_) return;

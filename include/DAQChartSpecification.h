@@ -12,7 +12,7 @@ Q_DECLARE_METATYPE(StaticRangeEdges)
 
 // 绘图按递增轴定位与抽稀；映射本身允许单调递减，但图页只收递增轴。
 template<class T>
-concept IncreasingAxis = MappingLike<T> && (T::uniform || T{}.at(1) > T{}.at(0));
+concept IncreasingAxis = MappingLike<T> && (LinearMappingLike<T> || T{}.at(1) > T{}.at(0));
 
 // 型号交入尺寸与数据范围；公共绘图默认值不属于设备族能力。
 struct DAQChartSpecification
@@ -29,7 +29,7 @@ struct DAQChartSpecification
     template<class Range, class Frequency> requires IncreasingAxis<Range> && IncreasingAxis<Frequency>
     static QVariantMap make(int windMin, int windMax, double powerMax, int rangeMask = 0)
     {
-        static_assert(Frequency::uniform, "绘图列轴暂只支持均匀频率");
+        static_assert(LinearMappingLike<Frequency>, "绘图列轴暂只支持均匀频率");
         if (rangeMask < 0 || rangeMask >= Range::count) return {};
         const int rows = Range::count - rangeMask;
         const double origin = rangeMask == 0 ? 0.0 : Range{}.at(rangeMask); // 第 rangeMask 门当图上的 0 m
@@ -40,7 +40,7 @@ struct DAQChartSpecification
                 {"barbCapacity", kBarbCapacity}, {"barbColumn", kBarbColumnSec},
                 {"rangeMask", rangeMask}};
         result.insert("rangeStop", Range::stop - origin);
-        if constexpr (Range::uniform)
+        if constexpr (LinearMappingLike<Range>)
         {
             result.insert("rangeStart", rangeMask == 0 ? Range::start : 0.0);
             result.insert("gateSpacing", Range::step);
