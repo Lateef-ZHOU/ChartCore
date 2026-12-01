@@ -249,16 +249,12 @@ class QuickChartItem : public QQuickItem
     Q_OBJECT
     QML_ANONYMOUS
 public:
-    // 环容量与设计窗之比（2026-10-13 用户定）：横轴是时间的图，环按名义节拍装 **1.1 个窗**——窗的最左侧才不空。
-    // 回显比名义快时最左侧露空、慢时环里比窗更老的点看不到，都不是错。
-    static constexpr double kRingOverWindow = 1.1;
-
     // cellMinPx / bandExp = **本图一个格子的像素政策**（见 binX）。子类出生时就定死，此后不改，
     // 所以走构造函数当 const 成员。
-    // 时间窗由创建配置交入；横轴不是时间的图自己覆写 boundsX / fullSpanX。
+    // 时间图的横轴跟随保留数据；其他图覆写 boundsX / fullSpanX。
     explicit QuickChartItem(const double cellMinPx, const int bandExp, QQuickItem *parent = nullptr)
         : QQuickItem(parent), cellMinPx_(cellMinPx > 0.0 ? cellMinPx : 1.0), bandExp_(bandExp > 0 ? bandExp : 1),
-          lastX_(QDateTime::currentMSecsSinceEpoch() / 1000.0)
+          emptyTimeAnchor_(QDateTime::currentMSecsSinceEpoch() / 1000.0)
     {
         setFlag(ItemHasContents, true);
         setAcceptHoverEvents(true);
@@ -300,24 +296,16 @@ public:
         refresh();
     }
 
-    // 时间图纵向排列时共用横轴。连同数据时间锚一起接收，后续布局/缩放仍在同一时间窗内。
-    // 不回发联动信号；已有动画只替换横向轨迹，保留本图的纵向动画。
-    Q_INVOKABLE void applyXView(const double lo, const double hi, const bool follow, const double anchor)
+    // 接收同组图的绝对目标，只动画本图，不回发联动。
+    Q_INVOKABLE void applyXView(double lo, double hi, bool follow)
     {
-        xAxis_.lo = lo;
-        xAxis_.hi = hi;
-        xAxis_.follow = follow;
-        lastX_ = anchor;
-        if (gliding()) {
-            const QSignalBlocker blocker(&glide_);
-            auto start = glide_.startValue().toRectF();
-            auto end = glide_.endValue().toRectF();
-            start.setX(lo); start.setWidth(hi);
-            end.setX(lo); end.setWidth(hi);
-            glide_.setStartValue(start);
-            glide_.setEndValue(end);
-        }
-        refresh();
+        ChartAxis x = targetX();
+        if (x.lo == lo && x.hi == hi && x.follow == follow)
+            return;
+        x.lo = lo;
+        x.hi = hi;
+        x.follow = follow;
+        startGlide(x, targetY());
     }
 
 private:
@@ -374,7 +362,7 @@ Q_SIGNALS:
     void hoverEnded();
     // 本图的**纵轴区间**变了（缩放或复位）。并排共用纵轴时接到对方的 applyYView。
     void yViewChanged(double lo, double hi, bool follow);
-    void xViewChanged(double lo, double hi, bool follow, double anchor);
+    void xViewTargetChanged(double lo, double hi, bool follow);
 
 protected:
     static constexpr double kMarginWide = 64.0;   // 有刻度文字与轴标题的那一侧
@@ -390,31 +378,33 @@ protected:
     // 一个格子至少占多少像素 / 档位带宽 2^bandExp 倍。出生即定（见 ctor）。
     const double cellMinPx_;
     const int bandExp_;
-    // 横轴的设计窗（秒）：横轴是时间的图的界恒 = 锚往前这么宽（见 boundsX）；0 = 横轴不是时间（剖面图）。出生即定。
 private:
-    double windowSec_ = 0.0;
+    double sampleIntervalSec_ = 0.0;
+    double emptyTimeAnchor_;
 protected:
-    [[nodiscard]] double timeWindowSeconds() const { return windowSec_; }
+    [[nodiscard]] double sampleIntervalSeconds() const { return sampleIntervalSec_; }
     void initializeInteraction(bool hoverOnY, bool yOnRight)
     {
         hoverOnY_ = hoverOnY;
         yOnRight_ = yOnRight;
     }
-    // QML 在组件完成前交入设计窗；运行后不再改变配置。
-    void initializeTimeWindow(double seconds)
-    {
-        windowSec_ = seconds;
-        if (seconds > 0)
-        {
-            const auto [lo, hi] = windowX();
-            xAxis_.lo = lo;
-            xAxis_.hi = hi;
-        }
-    }
-private:
-    // 横轴的锚（epoch 秒）：出生那一刻读一次墙钟立起来，此后只随数据走（noteLastX）；本类读钟的唯一处。
-    double lastX_;
+    // 非时间图覆写横轴范围。时间图从本图保留的数据提供首末时刻。
+    [[nodiscard]] virtual std::optional<std::pair<double, double>> sampleTimeRange() const { return std::nullopt; }
 
+    void initializeTimeAxis(double interval)
+    {
+        sampleIntervalSec_ = interval;
+        const auto [lo, hi] = timeBounds();
+        xAxis_.lo = lo;
+        xAxis_.hi = hi;
+    }
+
+    void resetEmptyTimeAnchor()
+    {
+        emptyTimeAnchor_ = QDateTime::currentMSecsSinceEpoch() / 1000.0;
+    }
+
+private:
     bool hoverOnY_ = false; // true: 悬停吸附在纵轴上、画横线（剖面图这么用）
     bool yOnRight_ = false; // true: 纵轴刻度文字与标题画在右侧（并排两块图镜像摆放）
 protected:
@@ -455,46 +445,24 @@ protected:
     // ——它是个函数不是一个事实，谁也不该把它存起来。
     // 传进来的不一定是当前区间：缩放时问的是「缩完之后」的那个（见 wheelEvent）。
     //
-    // **横轴是时间的图共用一个实现**（2026-10-14 用户定）：界恒 = [锚 − 设计窗, 锚] 外扩到整桶，锚 = **最新数据的时刻**
-    // （lastX_：出生那一刻读一次墙钟立起来，此后只随数据走，见 noteLastX）。于是没数据时是出生那一刻的窗，有数据后是最新
-    // 数据的窗，宽度恒等于设计窗；问界不读钟，窗只由数据推着走——缩放、拉窗都不会让窗自己漂。
-    // 两版旧做法都否了：按数据范围定界，只有一个图元时范围零宽、界 = 含它的那一个桶、桶长又随视口跨度走，每钳一次缩几十倍，
-    // 几次之后横轴退化成一个时刻；按此刻定界（每次问界读钟），窗的更新不受数据驱动、空闲缩放时窗会漂，用户裁"像管理泄露"。
-    // 横轴不是时间的图（剖面图）设计窗交 0、自己覆写；纵轴各图范围不同，纯虚不给默认——默认实现不管返什么
-    // 都是静默失败（返 {lo, hi} 就冻住缩放、返无穷就拖得出天际），而少写一个编不过。
-    [[nodiscard]] virtual std::pair<double, double> boundsX(const double lo, const double hi) const
-    {
-        Q_ASSERT(windowSec_ > 0.0); // 横轴不是时间却没覆写：编程错误
-        if (!(hi > lo))
-            return {lo, hi}; // 没布局：界立不住，原样交回
-        const auto [t0, t1] = windowX();
-        return bucketedX(t0, t1, hi - lo);
-    }
+    [[nodiscard]] virtual std::pair<double, double> boundsX(double, double) const { return timeBounds(); }
     [[nodiscard]] virtual std::pair<double, double> boundsY(double lo, double hi) const = 0;
 
-    // ── 跨度上限：**满视口下的界宽** ──────────────────────────────────────────────
-    // 「满视口」= **假定**视口恰等于全幅（时间轴 = 设计窗）时算出来的界。它只拿来算界宽，绝不真把视口设成它。
-    // 它不看当前区间 ⇒ 锚不动就恒定 ⇒ 缩放钳位一步到位——这是整套东西不必迭代的全部理由。
-    //
-    // **它和上面那两口是同一个函数在两个跨度上的取值，别合并**：上限要稳（问满视口），位置边框要
-    // 跟着缩放变细（问当前区间），否则细缩放后两端会一直挂着粗档的那截空白。
-    // 两者在满视口那一点自动对齐：跨度 = 上限时 `bounds*` 交回的正是满视口的界本身。
     [[nodiscard]] virtual double fullSpanX() const
     {
-        Q_ASSERT(windowSec_ > 0.0);
-        const auto [t0, t1] = windowX();
-        return bucketedFullSpanX(t0, t1);
+        const auto [lo, hi] = timeBounds();
+        return hi - lo;
     }
     [[nodiscard]] virtual double fullSpanY() const = 0;
 
-    // 横轴的框：锚往前一个设计窗（epoch 秒，与盖章同单位）。
-    [[nodiscard]] std::pair<double, double> windowX() const { return {lastX_ - windowSec_, lastX_}; }
-
-    // 子类每收一个带时刻的数据就把锚推到它（只前进不后退：墙钟向后跳时窗不跟着退，新点落在窗内偏左）。
-    void noteLastX(const double t)
+    [[nodiscard]] std::pair<double, double> timeBounds() const
     {
-        if (t > lastX_)
-            lastX_ = t;
+        Q_ASSERT(sampleIntervalSec_ > 0.0);
+        const auto range = sampleTimeRange();
+        if (range && range->second > range->first)
+            return *range;
+        const double hi = range ? range->second : emptyTimeAnchor_;
+        return {hi - sampleIntervalSec_, hi};
     }
 
     // ── 格子该多大：**基类算，子类只说视口里有几个单位** ──────────────────────────────
@@ -519,8 +487,6 @@ protected:
     // 「报什么范围」与「bin 怎么定」是**两个独立的旋钮**；界变不变，是它们各自变不变的合成：
     //
     //   轴            范围                        bin                    ⇒ 界
-    //   角度图 X      一个设计窗、锚在最新数据      随跨度变（1 px 一档）   变
-    //   风羽图 X      一个设计窗、锚在最新数据      随跨度变               变
     //   风羽图 Y      随数据变                    随跨度变               变
     //   角度图 Y      恒定（0..360°）     恒定（≡ 最小单位）     恒定
     //   剖面图 X / Y  恒定（量程 / 门格） 恒定（≡ 最小单位）     恒定
@@ -536,12 +502,6 @@ protected:
         return {lo, hi > lo ? hi : lo + bin}; // 只有一个图元时给个非零跨度，免得轴退化
     }
 
-    // 两根轴各一个便利口：桶长走那根轴自己的格子政策。
-    [[nodiscard]] std::pair<double, double> bucketedX(const double t0, const double t1,
-                                                      const double unitsInView) const
-    {
-        return bucketed(t0, t1, binX(unitsInView));
-    }
     [[nodiscard]] std::pair<double, double> bucketedY(const double t0, const double t1,
                                                       const double unitsInView) const
     {
@@ -551,10 +511,6 @@ protected:
     // 满视口下的界宽：**桶长要问两次**——第一次用数据全幅，第二次用"含了外扩的全幅"，
     // 因为外扩本身可能把跨度顶过一条档位线。两问都只吃数据与像素、不吃视口，所以它不是反馈，
     // 只是一个纯函数算两步。
-    [[nodiscard]] double bucketedFullSpanX(const double t0, const double t1) const
-    {
-        return bucketedFullSpan(t0, t1, plotRect().width());
-    }
     [[nodiscard]] double bucketedFullSpanY(const double t0, const double t1) const
     {
         return bucketedFullSpan(t0, t1, plotRect().height());
@@ -596,20 +552,29 @@ protected:
     //
     // **一律重画，不做"需不需要"的判断**：走到这儿时都已经有实质变化了。省这一次 update()
     // 换不回什么（Qt 本来就合并重绘请求），却要冒"某种情形下漏画"的险。
-    void showView(ChartAxis x, ChartAxis y)
+    void showView(ChartAxis x, ChartAxis y, bool publishX = true)
     {
         stopGlide();
         clampView(x, y);
         xAxis_ = x;
         yAxis_ = y;
-        Q_EMIT xViewChanged(xAxis_.lo, xAxis_.hi, xAxis_.follow, lastX_);
+        if (publishX)
+            Q_EMIT xViewTargetChanged(x.lo, x.hi, x.follow);
         Q_EMIT yViewChanged(yAxis_.lo, yAxis_.hi, yAxis_.follow); // 钳位之后再发，对面拿到的才是定稿
         refresh();
     }
 
     void glideToView(ChartAxis x, ChartAxis y)
     {
+        const auto previous = targetX();
         clampView(x, y);
+        startGlide(x, y);
+        if (x.lo != previous.lo || x.hi != previous.hi || x.follow != previous.follow)
+            Q_EMIT xViewTargetChanged(x.lo, x.hi, x.follow);
+    }
+
+    void startGlide(ChartAxis x, ChartAxis y)
+    {
         // 归属当场改：过渡期间若来一口数据，reconcile 按 follow 判"贴界还是推回界内"，
         // 显示值还挂着旧的 follow=true 就会被贴到满幅上去。
         xAxis_.follow = x.follow;
@@ -624,7 +589,6 @@ protected:
 
     void reconcile()
     {
-        const auto previousX = xAxis_;
         if (!plotRect().isEmpty())
         {
             clampView(xAxis_, yAxis_);
@@ -636,9 +600,6 @@ protected:
                 glide_.setEndValue(rectOf(tx, ty)); // 改终点不重起：Qt 下一帧按新终点重算插值
             }
         }
-        // 仅实际改变的区间参与联动；同一批数据送到其他面板时，不把原样区间反推回动画发起者。
-        if (previousX.lo != xAxis_.lo || previousX.hi != xAxis_.hi || previousX.follow != xAxis_.follow)
-            Q_EMIT xViewChanged(xAxis_.lo, xAxis_.hi, xAxis_.follow, lastX_);
         refresh();
     }
 
@@ -672,13 +633,10 @@ protected:
     void onGlideValue(const QVariant &v)
     {
         const QRectF r = v.toRectF();
-        const bool xChanged = xAxis_.lo != r.x() || xAxis_.hi != r.width();
         xAxis_.lo = r.x();
         xAxis_.hi = r.width();
         yAxis_.lo = r.y();
         yAxis_.hi = r.height();
-        if (xChanged)
-            Q_EMIT xViewChanged(xAxis_.lo, xAxis_.hi, xAxis_.follow, lastX_);
         Q_EMIT yViewChanged(yAxis_.lo, yAxis_.hi, yAxis_.follow);
         refresh();
     }
@@ -823,15 +781,17 @@ protected:
             ty.translate(delta.y() * ty.span() / r.height());
             ty.follow = false;
         }
-        showView(tx, ty);
+        showView(tx, ty, false);
         event->accept();
     }
 
     // **松手不带惯性**（10-13 用户定：做过一版、实机看过，鼠标上得养成"动着松手"的习惯才有效果，不适合桌面，删了）。
     void mouseReleaseEvent(QMouseEvent *event) override
     {
-        dragging_ = false;
-        reconcile(); // 松手再落一次核心（跨度没变 ⇒ 桶长不变，多半只是一次空钳位）
+        const bool wasDragging = std::exchange(dragging_, false);
+        reconcile();
+        if (wasDragging)
+            Q_EMIT xViewTargetChanged(xAxis_.lo, xAxis_.hi, xAxis_.follow);
         event->accept();
     }
 

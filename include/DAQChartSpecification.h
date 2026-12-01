@@ -18,13 +18,11 @@ concept IncreasingAxis = MappingLike<T> && (T::uniform || T::at(1) > T::at(0));
 struct DAQChartSpecification
 {
     // ── 绘图显示范围里**与型号无关**的几条：绘图默认值 ────────
-    // CNR ±25 dB 是物理范围，不随卡变。风羽图横轴恒是最近 24 小时（设计窗，图里按它定界）；一列 = 一次风廓线反演 =
-    // 一轮波束，名义 20 s 一列（用户定的平均值；轮时长随停稳等待 / 累积时间变）——环长由图按 1.1 × 窗 ÷ 列距算
-    // （QuickChartItem::kRingOverWindow），比名义快时窗的最左侧露空、慢时环里比窗更老的列看不到。
+    // 风羽图按列数保留历史。名义列距只用于空图和单列的横轴。
     static constexpr int kPlt2dCnrMin = -25;
     static constexpr int kPlt2dCnrMax = 25;
-    static constexpr double kBarbWindowSec = 24.0 * 3600.0; // 风羽图的设计时间窗（秒）
-    static constexpr double kBarbColumnSec = 20.0;          // 风羽图的名义列距（秒）
+    static constexpr int kBarbCapacity = 4753;
+    static constexpr double kBarbColumnSec = 20.0;
 
 
     // 小规格表交 QML 装配。静态网格的行是斜距（m），列是频率（MHz）。
@@ -39,7 +37,7 @@ struct DAQChartSpecification
                 {"freqStart", Frequency::start}, {"freqStep", Frequency::step},
                 {"windMin", windMin}, {"windMax", windMax}, {"powerMax", powerMax},
                 {"cnrMin", kPlt2dCnrMin}, {"cnrMax", kPlt2dCnrMax},
-                {"barbWindow", kBarbWindowSec}, {"barbColumn", kBarbColumnSec},
+                {"barbCapacity", kBarbCapacity}, {"barbColumn", kBarbColumnSec},
                 {"rangeMask", rangeMask}};
         result.insert("rangeStop", Range::stop - origin);
         if constexpr (Range::uniform)

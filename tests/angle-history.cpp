@@ -14,8 +14,19 @@ int main(int argc, char **argv)
     QGuiApplication app(argc, argv);
     const auto check = [](bool ok, const char *why) { if (!ok) qFatal("%s", why); };
     const auto time = [](int n) { return RxTime{} + std::chrono::seconds(n) + RxTime::duration(123); };
-    AngleChartItem chart(QVariantMap{{"windowSeconds", 2.0}, {"intervalSeconds", 1.0}}); // 容量 3。
+    AngleChartItem chart(QVariantMap{{"capacity", 3}, {"intervalSeconds", 1.0}}); // 容量 3。
     check(!chart.worldHistory(time(0), time(5)), "empty angle history");
+    AngleChartItem viewport(QVariantMap{{"capacity", 2}, {"intervalSeconds", 1.0}});
+    viewport.setSize(QSizeF(800, 500));
+    check(std::abs(viewport.xAxis().span() - 1.0) < 1e-8, "empty viewport uses one interval");
+    viewport.append(time(0), 0, 0, 0, 0);
+    const double firstTime = std::chrono::duration<double>(time(0).time_since_epoch()).count();
+    check(viewport.xAxis().hi == firstTime && std::abs(viewport.xAxis().span() - 1.0) < 1e-8,
+          "first historical sample replaces the empty wall-clock anchor");
+    viewport.append(time(60), 0, 0, 0, 0);
+    check(std::abs(viewport.xAxis().span() - 60.0) < 1e-8, "retained gap expands the viewport");
+    viewport.append(time(61), 0, 0, 0, 0);
+    check(std::abs(viewport.xAxis().span() - 1.0) < 1e-8, "eviction shrinks the viewport");
     for (int n = 0; n < 5; ++n) chart.append(time(n), n, n, n * 10, 30);
     const auto wrapped = chart.worldHistory(time(2), time(4));
     check(wrapped->size() == 3, "wrapped angle history length");
@@ -49,9 +60,9 @@ int main(int argc, char **argv)
     check(bool(chart.worldHistory(time(6), time(7))), "later invalid sample excluded");
     CreatingChart configuring;
     configuring.classBegin();
-    configuring.setConfiguration({{"windowSeconds", 3.0}, {"intervalSeconds", 1.0}});
+    configuring.setConfiguration({{"capacity", 4}, {"intervalSeconds", 1.0}});
     for (int n = 0; n < 4; ++n) configuring.append(time(n), 0, 0, n * 10, 30);
-    configuring.setConfiguration({{"windowSeconds", 1.0}, {"intervalSeconds", 1.0}});
+    configuring.setConfiguration({{"capacity", 2}, {"intervalSeconds", 1.0}});
     const auto resized = configuring.worldHistory(time(2), time(3));
     check(resized->size() == 2 && resized->front().second.azimuth() == 20,
           "creation-time reconfiguration keeps time/value alignment");

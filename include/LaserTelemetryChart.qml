@@ -34,10 +34,10 @@ ColumnLayout {
         Layout.fillHeight: true
         Layout.preferredHeight: 1
         configuration: Object.assign({}, root.configuration.temperature, { quantity: LaserTelemetryItem.Temperature,
-            windowSeconds: root.configuration.windowSeconds, capacity: root.configuration.capacity })
-        onXViewChanged: function(lo, hi, follow, anchor) {
-            currents.applyXView(lo, hi, follow, anchor)
-            voltage.applyXView(lo, hi, follow, anchor)
+            intervalSeconds: root.configuration.intervalSeconds, capacity: root.configuration.capacity })
+        onXViewTargetChanged: function(lo, hi, follow) {
+            currents.applyXView(lo, hi, follow)
+            voltage.applyXView(lo, hi, follow)
         }
         onHoverMoved: function(time) { currents.applyHover(time); voltage.applyHover(time) }
         onHoverEnded: { currents.clearHover(); voltage.clearHover() }
@@ -49,10 +49,10 @@ ColumnLayout {
         Layout.fillHeight: true
         Layout.preferredHeight: 1
         configuration: Object.assign({}, root.configuration.current, { quantity: LaserTelemetryItem.Current,
-            windowSeconds: root.configuration.windowSeconds, capacity: root.configuration.capacity })
-        onXViewChanged: function(lo, hi, follow, anchor) {
-            temperatures.applyXView(lo, hi, follow, anchor)
-            voltage.applyXView(lo, hi, follow, anchor)
+            intervalSeconds: root.configuration.intervalSeconds, capacity: root.configuration.capacity })
+        onXViewTargetChanged: function(lo, hi, follow) {
+            temperatures.applyXView(lo, hi, follow)
+            voltage.applyXView(lo, hi, follow)
         }
         onHoverMoved: function(time) { temperatures.applyHover(time); voltage.applyHover(time) }
         onHoverEnded: { temperatures.clearHover(); voltage.clearHover() }
@@ -64,10 +64,10 @@ ColumnLayout {
         Layout.fillHeight: true
         Layout.preferredHeight: 1
         configuration: Object.assign({}, root.configuration.voltage, { quantity: LaserTelemetryItem.Voltage,
-            windowSeconds: root.configuration.windowSeconds, capacity: root.configuration.capacity })
-        onXViewChanged: function(lo, hi, follow, anchor) {
-            temperatures.applyXView(lo, hi, follow, anchor)
-            currents.applyXView(lo, hi, follow, anchor)
+            intervalSeconds: root.configuration.intervalSeconds, capacity: root.configuration.capacity })
+        onXViewTargetChanged: function(lo, hi, follow) {
+            temperatures.applyXView(lo, hi, follow)
+            currents.applyXView(lo, hi, follow)
         }
         onHoverMoved: function(time) { temperatures.applyHover(time); currents.applyHover(time) }
         onHoverEnded: { temperatures.clearHover(); currents.clearHover() }

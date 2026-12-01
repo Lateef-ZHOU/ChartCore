@@ -41,7 +41,7 @@ Item {
     AngleChartItem {
         id: angle
         anchors.fill: parent
-        configuration: ({ windowSeconds: 120, intervalSeconds: 0.01 })
+        configuration: ({ capacity: 13200, intervalSeconds: 0.01 })
     }
     Wind2DView {
         id: radial

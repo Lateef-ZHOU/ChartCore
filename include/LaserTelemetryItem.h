@@ -31,7 +31,7 @@ public:
 
     explicit LaserTelemetryItem(QQuickItem *parent = nullptr)
         : LaserTelemetryItem({{"quantity", Temperature}, {"minimum", 0.0}, {"maximum", 100.0},
-                              {"windowSeconds", 120.0}, {"capacity", 132}}, parent) {}
+                              {"intervalSeconds", 1.0}, {"capacity", 132}}, parent) {}
 
     explicit LaserTelemetryItem(const QVariantMap &configuration, QQuickItem *parent = nullptr) : SeriesChart(parent)
     {
@@ -46,7 +46,7 @@ public:
         for (qsizetype i = 0; i < keys_.size(); ++i)
             channels.append(QVariantMap{{"key", keys_[i]}, {"name", series_[i].name}});
         return {{"channels", channels}, {"quantity", quantity_}, {"minimum", minimum_}, {"maximum", maximum_},
-                {"windowSeconds", timeWindowSeconds()}, {"capacity", capacity_}};
+                {"intervalSeconds", sampleIntervalSeconds()}, {"capacity", capacity_}};
     }
     void setConfiguration(const QVariantMap &value)
     {
@@ -61,17 +61,17 @@ private:
     void configure(const QVariantMap &value)
     {
         bool validQuantity = false, validMin = false, validMax = false;
-        bool validWindow = false, validCapacity = false;
+        bool validInterval = false, validCapacity = false;
         const int quantity = value.value("quantity").toInt(&validQuantity);
         const double minimum = value.value("minimum").toDouble(&validMin);
         const double maximum = value.value("maximum").toDouble(&validMax);
-        const double window = value.value("windowSeconds").toDouble(&validWindow);
+        const double interval = value.value("intervalSeconds").toDouble(&validInterval);
         const int capacity = value.value("capacity").toInt(&validCapacity);
         if (!validQuantity || quantity < Temperature || quantity > Voltage
             || !validMin || !validMax || !std::isfinite(minimum) || !std::isfinite(maximum)
             || !(maximum > minimum) || !std::isfinite(maximum - minimum)
-            || !validWindow || !std::isfinite(window) || window <= 0
-            || !validCapacity || capacity < 2)
+            || !validInterval || !std::isfinite(interval) || interval <= 0
+            || !validCapacity || capacity < 1)
             qFatal("Invalid laser telemetry chart configuration.");
 
         quantity_ = static_cast<Quantity>(quantity);
@@ -98,8 +98,9 @@ private:
         yAxis_.lo = minimum;
         yAxis_.hi = maximum;
         yAxis_.minSpan = (maximum - minimum) / 1000.0;
-        xAxis_.minSpan = std::min(1.0, window);
-        initializeTimeWindow(window);
+        xAxis_.minSpan = std::min(1.0, interval);
+        resetEmptyTimeAnchor();
+        initializeTimeAxis(interval);
     }
 
 public:
@@ -124,7 +125,6 @@ public:
             if (points.size() > capacity_)
                 points.removeFirst();
         }
-        noteLastX(seconds);
         dataChanged();
     }
 
@@ -133,11 +133,25 @@ public:
     {
         for (auto &curve : series_)
             curve.points.clear();
+        resetEmptyTimeAnchor();
         clearHover();
         dataChanged();
     }
 
 protected:
+    [[nodiscard]] std::optional<std::pair<double, double>> sampleTimeRange() const override
+    {
+        const auto &points = series_.first().points;
+        if (points.isEmpty())
+            return std::nullopt;
+        double first = points.front().x(), last = first;
+        for (const auto &point : points) {
+            first = std::min(first, point.x());
+            last = std::max(last, point.x());
+        }
+        return std::pair{first, last};
+    }
+
     [[nodiscard]] const QList<Series> &series() const override { return series_; }
     [[nodiscard]] std::pair<double, double> boundsY(double, double) const override { return {minimum_, maximum_}; }
     [[nodiscard]] double fullSpanY() const override { return maximum_ - minimum_; }

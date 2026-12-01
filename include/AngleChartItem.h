@@ -28,7 +28,7 @@
 // 四条曲线共用一组时间戳：云台系水平（pan）、俯仰（tilt），世界系方位（azimuth）、高度（elevation）。
 // 四条同进同删，下标始终对齐。世界角缺席（反解够不着）传 NaN，曲线在该处断开。
 //
-// · 纵轴固定 0～360°；横轴恒是一个设计窗宽、锚在最新采样的时刻（界住基类 QuickChartItem）。没有控件条。
+// · 纵轴固定 0～360°；横轴使用保留样本的首末时刻。没有控件条。
 // · 投喂：append(到料时刻, 四个角)，来一点收一点，**本图不限频**（铭辰的回显是 100 Hz，原样进来）。
 //   画的那头靠 SeriesChart 每帧抽稀；存的那头是**定长环**（kMaxPoints），驻留量是常数。
 // · 悬停：吸附到最近的采样点，竖线 + 读数框同时显示该时刻的四个值。
@@ -45,7 +45,7 @@ class AngleChartItem : public SeriesChart
     Q_PROPERTY(QVariantMap configuration READ configuration WRITE setConfiguration REQUIRED)
 public:
     explicit AngleChartItem(QQuickItem *parent = nullptr)
-        : AngleChartItem(QVariantMap{{"windowSeconds", 1.0}, {"intervalSeconds", 1.0}}, parent) {}
+        : AngleChartItem(QVariantMap{{"capacity", 2}, {"intervalSeconds", 1.0}}, parent) {}
 
     // C++ 与 QML 使用同一份创建配置、同一套校验和容量计算。
     explicit AngleChartItem(const QVariantMap &configuration, QQuickItem *parent = nullptr)
@@ -70,8 +70,7 @@ public:
     }
     QVariantMap configuration() const
     {
-        return {{"windowSeconds", timeWindowSeconds()}, {"intervalSeconds", intervalSeconds_},
-                {"historySeconds", historySeconds_}};
+        return {{"capacity", kMaxPoints}, {"intervalSeconds", sampleIntervalSeconds()}};
     }
     void setConfiguration(const QVariantMap &value)
     {
@@ -92,13 +91,11 @@ public:
         const std::array<double, kCurveCount> values{pan, tilt, azimuth, elevation};
         for (int i = 0; i < kCurveCount; ++i)
             series_[i].points.append(QPointF(tSec, values[i]));
-        noteLastX(tSec); // 横轴的锚跟着最新采样走
         // **按点数裁，不按时间裁**（用户定）：定长环，满则挤掉最旧的。
         //   · 驻留量是常数，与回显速率无关；
         //   · 不拿墙钟当裁刀——tSec 源自 RxTime（system_clock），按时间裁的话墙钟向前跳一下，
         //     整扇窗的点会被一轮删光。
-        // 环比窗长一成（QuickChartItem::kRingOverWindow）：按名义回显间隔，窗的最左侧不空；回显比名义快时最左侧露空、
-        // 慢时环里比窗更老的点看不到，都不是错。重复/倒退时间在入环时拒绝，直到时间超过末条才恢复追加。
+        // 重复和倒退的时间由时间环拒绝。
         // 四条同进同删，删几个只按第一条算一次（Qt 6 的 QList 从头删是 O(1)）。
         if (const int over = static_cast<int>(series_[0].points.size()) - kMaxPoints; over > 0) {
             for (int i = 0; i < kCurveCount; ++i)
@@ -126,7 +123,15 @@ public:
     }
 
 protected:
-    // 横轴的界住基类（锚往前一个设计窗，外扩到整桶；本图桶长一像素一档，外扩不超过两个桶，画在轴上看不出来）。
+    [[nodiscard]] std::optional<std::pair<double, double>> sampleTimeRange() const override
+    {
+        if (times_->empty())
+            return std::nullopt;
+        return std::pair{std::chrono::duration<double>(times_->at(0).time_since_epoch()).count(),
+                         std::chrono::duration<double>(times_->back().time_since_epoch()).count()};
+    }
+
+    // 横轴范围由基类根据保留样本的首末时刻确定。
     // 纵轴恒是 0～360°：水平 / 方位占满 0～360；俯仰与高度角只落在其中一小段，负值（铭辰俯仰可到
     // −2°）画出界、被裁掉，可接受。
     // 对照基类 `bucketed` 上方那张表，本轴是「范围恒定 + bin 恒定」那一格：范围是值域、不随实测角
@@ -181,32 +186,24 @@ private:
     // 缺省历史时长等于显示窗；生产云台保留一小时，覆盖虚拟卡最长累积。
     void configure(const QVariantMap &value)
     {
-        const double window = value.value("windowSeconds").toDouble();
         const double interval = value.value("intervalSeconds").toDouble();
-        const double history = value.value("historySeconds", window).toDouble();
-        const double capacity = std::ceil(kRingOverWindow * history / interval);
-        if (!std::isfinite(window) || !std::isfinite(interval) || window <= 0 || interval <= 0
-            || window < interval || !std::isfinite(history) || history < window
-            || !std::isfinite(capacity) || capacity > std::numeric_limits<int>::max())
+        const int capacity = value.value("capacity").toInt();
+        if (!std::isfinite(interval) || interval <= 0 || capacity < 1)
             qFatal("Invalid angle chart configuration.");
-        intervalSeconds_ = interval;
-        historySeconds_ = history;
-        kMaxPoints = static_cast<int>(capacity);
+        kMaxPoints = capacity;
         auto resized = std::make_unique<TimeHistory>(static_cast<std::size_t>(kMaxPoints));
         for (const auto &sample : *times_) resized->append(sample);
         times_ = std::move(resized);
         // 创建期再次配置时也保留已有点，并维持时间环与曲线的下标对应。
         for (auto &curve : series_)
             if (const auto over = curve.points.size() - kMaxPoints; over > 0) curve.points.remove(0, over);
-        initializeTimeWindow(window);
+        initializeTimeAxis(interval);
     }
     const QList<Series> &series() const override { return series_; }
     QList<Series> series_;
     std::unique_ptr<TimeHistory> times_ =
         std::make_unique<TimeHistory>(1); // 与四条曲线同进同删；角度直接读曲线。
     int kMaxPoints = 0;
-    double intervalSeconds_ = 0;
-    double historySeconds_ = 0;
 
     static constexpr double kAngleLo = 0.0;
     static constexpr double kAngleHi = 360.0;

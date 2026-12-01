@@ -66,10 +66,8 @@
 //   · 桶长的单位是**位置的单位**（秒、米），不是「几列」「几门」：列的间隔不规则（任务停停开开
 //     会留下大洞，按列数分桶会让十小时的停机与一分钟的间隔占一样宽），门的高度差每列不同。
 //
-// 界：横轴恒 = 一个设计窗宽、锚在最新列的时刻（住基类 QuickChartItem，2026-10-14 用户定；没数据时锚在出生时刻）；
-// 纵轴 = 数据范围外扩到整桶。外扩是因为风羽画在桶心、自己还有宽度，界只到数据端点的话最外侧那根露不全。
-// 横轴曾按数据范围定界：只有一列时范围零宽、界 = 含它的那一个桶、桶长又随视口跨度走，每钳一次缩几十倍，几次之后
-// 横轴退化成一个时刻（10-13 实机所见）——窗宽钉死之后这条路不存在。
+// 横轴由保留列的首末时刻决定。空图和单列按一个名义列间隔显示。
+// 纵轴保留整桶外扩，让最上方的风羽完整可见。
 // 两根轴都**不设缩放下限**：两根风羽在时间上、高度上能挨多近，事先不知道。
 //
 // 已知的观感代价：纵向放大到桶比门小、且门高差不是桶长的整数倍时，行距不均匀
@@ -109,7 +107,7 @@ public:
     }
     QVariantMap configuration() const
     {
-        return {{"heightBins", heightBins_}, {"windowSeconds", timeWindowSeconds()},
+        return {{"heightBins", heightBins_}, {"capacity", capacity_},
                 {"columnSeconds", columnSeconds_}, {"maxHeight", maxHeightM_}};
     }
     void setConfiguration(const QVariantMap &value)
@@ -135,10 +133,13 @@ protected:
     int minimumLayers() const { return heightBins_; }
     // 绘图遮蔽：图上第 0 门对应模型第 rangeMask 门。
     [[nodiscard]] int rangeMask() const { return rangeMask_; }
-    void columnAccepted(RxTime at)
+    [[nodiscard]] std::optional<std::pair<double, double>> sampleTimeRange() const override
     {
-        noteLastX(std::chrono::duration<double>(at.time_since_epoch()).count());
-        dataChanged();
+        const int size = columnCount();
+        if (size == 0)
+            return std::nullopt;
+        return std::pair{std::chrono::duration<double>(columnTime(0).time_since_epoch()).count(),
+                         std::chrono::duration<double>(columnTime(size - 1).time_since_epoch()).count()};
     }
     int drawMarks(QSGNode *clip, int firstIndex, const QRectF &plot) override
     {
@@ -264,7 +265,7 @@ protected:
     }
 
 private:
-    // ── 纵轴的界：数据范围外扩到整桶（横轴的界住基类：一个设计窗宽、锚在最新列）──────────────────
+    // ── 纵轴的界：数据范围外扩到整桶（横轴使用保留列的首末时刻）──────────────────
     // 为什么要外扩：风羽画在桶心、自己还有宽度，而桶心可以比最后一个数据点靠外半个桶——界只到
     // 数据端点的话，拖到头也露不全最外侧那根。外扩之后桶心离界恰好半个桶，而风羽半宽 ≤ 0.46 桶
     // （kBarbFill / 2），够。
@@ -491,25 +492,26 @@ protected:
     void configure(const QVariantMap &value)
     {
         const int bins = value.value("heightBins").toInt();
-        const double window = value.value("windowSeconds").toDouble();
+        const int capacity = value.value("capacity").toInt();
         const double column = value.value("columnSeconds").toDouble();
         const double height = value.value("maxHeight").toDouble();
         const int mask = value.value("rangeMask").toInt();
-        const double capacity = std::ceil(kRingOverWindow * window / column);
-        if (bins < 1 || mask < 0 || !std::isfinite(window) || !std::isfinite(column) || !std::isfinite(height)
-            || window <= 0 || column <= 0 || height <= 0 || !std::isfinite(capacity)
-            || capacity > std::numeric_limits<int>::max())
+        if (bins < 1 || mask < 0 || capacity < 1 || !std::isfinite(column) || !std::isfinite(height)
+            || column <= 0 || height <= 0)
             qFatal("Invalid wind barb configuration.");
         heightBins_ = bins;
         rangeMask_ = mask;
         columnSeconds_ = column;
         maxHeightM_ = height;
+        capacity_ = capacity;
         resetHistory(static_cast<std::size_t>(capacity));
-        initializeTimeWindow(window);
+        resetEmptyTimeAnchor();
+        initializeTimeAxis(column);
         yAxis_.lo = 0;
         yAxis_.hi = height;
     }
 private:
+    int capacity_ = 2;
     int heightBins_ = 1;
     int rangeMask_ = 0; // 绘图遮蔽：图上第 0 门对应模型第 rangeMask 门
     double columnSeconds_ = 1;
@@ -542,7 +544,7 @@ class WindBarbItem : public WindBarbChart
     }
 public:
     explicit WindBarbItem(QQuickItem *parent = nullptr)
-        : WindBarbItem(QVariantMap{{"heightBins", 1}, {"windowSeconds", 1.0},
+        : WindBarbItem(QVariantMap{{"heightBins", 1}, {"capacity", 2},
             {"columnSeconds", 1.0}, {"maxHeight", 1.0}}, parent) {}
     explicit WindBarbItem(const QVariantMap &config, QQuickItem *parent = nullptr) : WindBarbChart(parent)
     { configure(config); }
@@ -563,7 +565,7 @@ public:
         else if (!(profile->scale > 0.0) || !std::isfinite(heightAt(*profile, values.size() - 1))) return;
         const RxTime at = *profile;
         if (!history_->append({at, std::move(profile)})) return;
-        columnAccepted(at);
+        dataChanged();
     }
 protected:
     int columnCount() const override { return static_cast<int>(history_->size()); }

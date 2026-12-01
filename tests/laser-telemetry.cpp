@@ -49,7 +49,7 @@ static void wait(int milliseconds)
 static QVariantMap configuration(int quantity, int capacity = 3)
 {
     return {{"quantity", quantity}, {"minimum", -10}, {"maximum", 90},
-            {"windowSeconds", 120}, {"capacity", capacity}};
+            {"intervalSeconds", 1}, {"capacity", capacity}};
 }
 static void wheel(QQuickItem *item, Qt::KeyboardModifiers modifiers)
 {
@@ -140,7 +140,7 @@ Window {
         id: chart
         objectName: "chart"
         anchors.fill: parent; anchors.margins: 16
-        configuration: ({ windowSeconds: 120, capacity: 132,
+        configuration: ({ intervalSeconds: 1, capacity: 132,
             temperature: {minimum: 0, maximum: 80},
             current: {minimum: 0, maximum: 5},
             voltage: {minimum: 0, maximum: 30} })
@@ -211,8 +211,8 @@ Window {
         wait(20);
         if (i == 2)
             push(now + std::chrono::milliseconds(200), 0.1);
-        check(sameX(temperature, current) && sameX(current, voltage), "horizontal animation stays synchronized");
     }
+    check(sameX(temperature, current) && sameX(current, voltage), "plots arrive at the same absolute zoom target");
     check(temperature->xAxis().span() < fullX && !temperature->xAxis().follow, "shift wheel zooms shared time");
     check(std::abs(temperature->xAxis().span() - fullX * 0.8) < 1e-5, "new snapshot does not truncate ongoing zoom");
     const double beforeDrag = voltage->xAxis().lo;
@@ -223,6 +223,7 @@ Window {
     QCoreApplication::sendEvent(voltage, &press);
     QCoreApplication::sendEvent(voltage, &move);
     QCoreApplication::sendEvent(voltage, &release);
+    wait(180);
     check(voltage->xAxis().lo != beforeDrag && sameX(temperature, voltage) && sameX(current, voltage), "drag pans all time axes");
     const double temperatureY = temperature->yAxis().span();
     const double voltageY = voltage->yAxis().span();
@@ -243,8 +244,8 @@ Window {
     window->resize(1100, 960);
     wait(40);
     root->findChild<QQuickItem *>("chart")->setVisible(true);
-    wait(40);
-    check(sameX(temperature, current) && sameX(current, voltage), "hidden update and resize keep common time");
+    wait(220);
+    check(sameX(temperature, current) && sameX(current, voltage), "hidden update and resize reach the same time range");
     check(temperature->xAxis().hi >= epoch + 20, "hidden updates retained");
     Q_EMIT current->hoverMoved(epoch);
     check(temperature->hover() && voltage->hover(), "hover linked across units");

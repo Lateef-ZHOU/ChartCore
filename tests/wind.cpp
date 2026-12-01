@@ -209,7 +209,7 @@ static QVariantMap profileConfig(double rangeStart)
 }
 static QVariantMap barbConfig()
 {
-    return {{"heightBins", 1}, {"windowSeconds", 2}, {"columnSeconds", 1}, {"maxHeight", 1500}};
+    return {{"heightBins", 1}, {"capacity", 3}, {"columnSeconds", 1}, {"maxHeight", 1500}};
 }
 static TestWindFrame frame(RxTime at, double startHeight)
 {
@@ -275,7 +275,7 @@ int main(int argc, char **argv)
     }
     {
         const auto geometry = [](const std::optional<LinAlg::Vec3> &wind) {
-            BarbProbe item(QVariantMap{{"heightBins", 1}, {"windowSeconds", 20},
+            BarbProbe item(QVariantMap{{"heightBins", 1}, {"capacity", 22},
                 {"columnSeconds", 1}, {"maxHeight", 100}});
             item.setSize({400, 400});
             return item.geometry(wind);
@@ -350,7 +350,7 @@ Window {
         TestWindBarb {
             id: barbs; objectName: "barbs"
             Layout.fillWidth: true; Layout.fillHeight: true
-            configuration: ({heightBins: 1, windowSeconds: 120, columnSeconds: 1, maxHeight: 1500})
+            configuration: ({heightBins: 1, capacity: 132, columnSeconds: 1, maxHeight: 1500})
         }
     }
     Connections {
