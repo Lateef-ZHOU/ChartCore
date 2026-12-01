@@ -2,42 +2,12 @@
 #include <array>
 #include <chrono>
 #include <cstddef>
-#include <memory>
 #include <optional>
 #include <span>
 
 #include "AxisMapping.h"
 #include "Matrix.h"
 #include "ObjectPolicy.h"
-
-// ============================================================
-// DataArrays.h —— 绘图库提供的抽象数据容器：一维数组与带墙钟时间的风廓线帧。
-//
-// 维度由映射类型确定。一维数组可定制元素类型；风廓线帧固定使用可缺测的 ENU 风矢量。
-// 数组尺寸在类型上固定，帧不占实例空间存规格；一律禁止复制与移动。
-// ============================================================
-
-// 一维数组：每个轴点一个元素。
-template<MappingLike Axis, class T = double>
-class Array1D final : private std::array<T, static_cast<std::size_t>(Axis::count)>
-{
-    using Base = std::array<T, static_cast<std::size_t>(Axis::count)>;
-public:
-    using AxisType = Axis;
-    constexpr Array1D() noexcept : Base{} {}
-    DISABLE_COPY_MOVE(Array1D)
-
-    using Base::operator[];
-    using Base::size;
-    using Base::begin;
-    using Base::end;
-
-    // 数组子对象与原帧共用控制块，最后一份只读引用释放时才销毁原帧。
-    [[nodiscard]] static std::shared_ptr<const Base> shareValues(const std::shared_ptr<const Array1D> &frame) noexcept
-    { return {frame, frame.get()}; }
-
-    static constexpr Axis axis{};
-};
 
 // 每个距离点对应一份可缺测的风矢量，高度为距离坐标乘以本帧的缩放系数。
 template<MappingLike Range>

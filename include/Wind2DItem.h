@@ -17,7 +17,7 @@
 #include <QString>
 #include <QVector>
 
-#include "DataArrays.h"
+#include "Array1D.h"
 #include "DAQChartSpecification.h"
 #include "ChartThinning.h"
 #include <span>

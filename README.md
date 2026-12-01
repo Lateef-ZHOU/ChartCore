@@ -1,6 +1,6 @@
 ## 通用映射与二维网格的归属
 
-绘图直接使用 Algorithm 的 `AxisMapping.h` 和 `Grid2D.h`。现有二维谱接收和绘图接口继续使用相同的网格类型。一维数组及风廓线帧仍由 `DataArrays.h` 提供。
+绘图直接使用 Algorithm 的 `AxisMapping.h`、`Array1D.h` 和 `Grid2D.h`。`DataArrays.h` 提供带墙钟时间的风廓线帧。
 
 ## 2026-11-26：风廓线帧（用户定）
 

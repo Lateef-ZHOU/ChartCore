@@ -1,3 +1,4 @@
+#include "Array1D.h"
 #include "DataArrays.h"
 #include <array>
 #include <concepts>
