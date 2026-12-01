@@ -13,9 +13,19 @@ Q_IMPORT_QML_PLUGIN(LidarUIPlugin)
 Q_IMPORT_QML_PLUGIN(LidarChartsPlugin)
 using TestRange = LinearMapping<0.0, 60.0, 4>;
 using TestFrequency = LinearMapping<0.0, 1.0, 3>;
-using TestSpectrum = std::shared_ptr<const PlainGrid2D<TestRange, TestFrequency>>;
+namespace
+{
+template<MappingLike Range>
+class TestGrid final : public Grid2D<Range, TestFrequency>
+{
+public:
+    constexpr TestGrid() noexcept = default;
+};
+}
+using TestSurfaceGrid = TestGrid<TestRange>;
+using TestSpectrum = std::shared_ptr<const TestSurfaceGrid>;
 using WrongRange = LinearMapping<0.0, 15.0, 4>;
-using WrongSurface = PlainGrid2D<WrongRange, TestFrequency>;
+using WrongSurface = TestGrid<WrongRange>;
 class TestSurface : public SurfaceItem {
     Q_OBJECT
 public:
@@ -54,14 +64,14 @@ Item {
     std::unique_ptr<QObject> object(component.create());
     if (!object) { qCritical() << component.errors(); return 1; }
     auto *plot = object->findChild<TestSurface *>();
-    if (!plot || !plot->setData(std::make_shared<const PlainGrid2D<TestRange, TestFrequency>>(), 0, 100)) return 16;
+    if (!plot || !plot->setData(std::make_shared<const TestSurfaceGrid>(), 0, 100)) return 16;
     const auto revision = plot->surface().revision;
     if (plot->setSpectrum(std::make_shared<const WrongSurface>(), 0, 100)
         || plot->surface().revision != revision) return 17;
-    auto frame = std::make_shared<PlainGrid2D<TestRange, TestFrequency>>();
+    auto frame = std::make_shared<TestSurfaceGrid>();
     std::fill(frame->begin(), frame->end(), 7.0);
     const double *address = &(*frame)[0];
-    std::weak_ptr<const PlainGrid2D<TestRange, TestFrequency>> weak = frame;
+    std::weak_ptr<const TestSurfaceGrid> weak = frame;
     {
         // 排队消息先保活，QML 隐藏页随后接管同一只读份额。
         const QVariant value = QVariant::fromValue(TestSpectrum(std::move(frame)));
@@ -110,5 +120,7 @@ Item {
     if (!poseWeak.expired()) return 14;
     return 0;
 }
+
+static_assert(StationaryObject<TestSurfaceGrid>);
 
 #include "smoke.moc"
