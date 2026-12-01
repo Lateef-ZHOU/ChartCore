@@ -33,17 +33,18 @@ struct DAQChartSpecification
         if (rangeMask < 0 || rangeMask >= Range::count) return {};
         const Range axis{};
         const int rows = Range::count - rangeMask;
-        const double origin = rangeMask == 0 ? 0.0 : axis.at(rangeMask); // 第 rangeMask 门当图上的 0 m
+        const double first = axis.at(rangeMask);
+        const double origin = rangeMask == 0 ? 0.0 : first; // 遮蔽后，第一个可见门当图上的 0 m
         QVariantMap result{{"rows", rows}, {"columns", Frequency::count},
                 {"freqStart", Frequency::start}, {"freqStep", Frequency::step},
                 {"windMin", windMin}, {"windMax", windMax}, {"powerMax", powerMax},
                 {"cnrMin", kPlt2dCnrMin}, {"cnrMax", kPlt2dCnrMax},
                 {"barbCapacity", kBarbCapacity}, {"barbColumn", kBarbColumnSec},
                 {"rangeMask", rangeMask}};
+        result.insert("rangeStart", first - origin);
         result.insert("rangeStop", axis.at(Range::count) - origin);
         if constexpr (LinearMappingLike<Range>)
         {
-            result.insert("rangeStart", rangeMask == 0 ? Range::start : 0.0);
             result.insert("gateSpacing", Range::step);
         }
         else

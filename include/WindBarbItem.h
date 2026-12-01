@@ -108,7 +108,8 @@ public:
     QVariantMap configuration() const
     {
         return {{"heightBins", heightBins_}, {"capacity", capacity_},
-                {"columnSeconds", columnSeconds_}, {"maxHeight", maxHeightM_}};
+                {"columnSeconds", columnSeconds_}, {"minHeight", emptyHeightBounds_.first},
+                {"maxHeight", emptyHeightBounds_.second}};
     }
     void setConfiguration(const QVariantMap &value)
     {
@@ -270,13 +271,13 @@ private:
     // 数据端点的话，拖到头也露不全最外侧那根。外扩之后桶心离界恰好半个桶，而风羽半宽 ≤ 0.46 桶
     // （kBarbFill / 2），够。
     // 桶长按**传进来的那个区间**算：用的就是这一档真正在画的桶长，余量恰好半个桶。
-    // 没布局时界立不住，原样交回；没数据时交设计最大高度（0～门数 × 门距）。
+    // 没布局时原样交回，没数据时使用配置的高度上下界。
     [[nodiscard]] std::pair<double, double> boundsY(const double lo, const double hi) const override
     {
         if (!(hi > lo))
             return {lo, hi};
         if (columnCount() == 0)
-            return {0.0, maxHeightM_};
+            return emptyHeightBounds_;
         return bucketedY(lowest(), highest(), hi - lo);
     }
 
@@ -285,7 +286,8 @@ private:
     // ⇒ 数据不更新时恒定 ⇒ 缩放钳位一步到位。
     [[nodiscard]] double fullSpanY() const override
     {
-        return columnCount() == 0 ? maxHeightM_ : bucketedFullSpanY(lowest(), highest());
+        return columnCount() == 0 ? emptyHeightBounds_.second - emptyHeightBounds_.first
+                                  : bucketedFullSpanY(lowest(), highest());
     }
 
     [[nodiscard]] double lowest() const
@@ -494,28 +496,30 @@ protected:
         const int bins = value.value("heightBins").toInt();
         const int capacity = value.value("capacity").toInt();
         const double column = value.value("columnSeconds").toDouble();
-        const double height = value.value("maxHeight").toDouble();
+        const double minHeight = value.value("minHeight", 0.0).toDouble();
+        const double maxHeight = value.value("maxHeight").toDouble();
+        const double heightSpan = maxHeight - minHeight;
         const int mask = value.value("rangeMask").toInt();
-        if (bins < 1 || mask < 0 || capacity < 1 || !std::isfinite(column) || !std::isfinite(height)
-            || column <= 0 || height <= 0)
+        if (bins < 1 || mask < 0 || capacity < 1 || !std::isfinite(column) || !std::isfinite(heightSpan)
+            || column <= 0 || heightSpan <= 0)
             qFatal("Invalid wind barb configuration.");
         heightBins_ = bins;
         rangeMask_ = mask;
         columnSeconds_ = column;
-        maxHeightM_ = height;
+        emptyHeightBounds_ = {minHeight, maxHeight};
         capacity_ = capacity;
         resetHistory(static_cast<std::size_t>(capacity));
         resetEmptyTimeAnchor();
         initializeTimeAxis(column);
-        yAxis_.lo = 0;
-        yAxis_.hi = height;
+        yAxis_.lo = minHeight;
+        yAxis_.hi = maxHeight;
     }
 private:
     int capacity_ = 2;
     int heightBins_ = 1;
     int rangeMask_ = 0; // 绘图遮蔽：图上第 0 门对应模型第 rangeMask 门
     double columnSeconds_ = 1;
-    double maxHeightM_ = 1;
+    std::pair<double, double> emptyHeightBounds_{0.0, 1.0};
 
     // 本帧选中的列 / 当前这一列选中的门（都是每桶首值）。只在 drawMarks 里用，clear() 复用容量、
     // 帧内不分配。渲染线程碰，但 updatePaintNode 期间 GUI 线程是阻塞的，与 history_ 同一口径。
@@ -546,7 +550,7 @@ class WindBarbItem : public WindBarbChart
 public:
     explicit WindBarbItem(QQuickItem *parent = nullptr)
         : WindBarbItem(QVariantMap{{"heightBins", 1}, {"capacity", 2},
-            {"columnSeconds", 1.0}, {"maxHeight", 1.0}}, parent) {}
+            {"columnSeconds", 1.0}, {"minHeight", 0.0}, {"maxHeight", 1.0}}, parent) {}
     explicit WindBarbItem(const QVariantMap &config, QQuickItem *parent = nullptr) : WindBarbChart(parent)
     { configure(config); }
     void appendColumn(std::shared_ptr<const Frame> profile)
@@ -583,7 +587,10 @@ protected:
         else return history_->at(i)->scale;
     }
     double columnBase(int i) const override
-    { return heightAt(*history_->at(i), static_cast<std::size_t>(rangeMask())); }
+    {
+        const int mask = rangeMask();
+        return mask == 0 ? 0.0 : heightAt(*history_->at(i), static_cast<std::size_t>(mask));
+    }
     std::span<const double> rangeEdges() const override
     {
         if constexpr (uniformGrid) return {};

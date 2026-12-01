@@ -1,4 +1,5 @@
 #include "Array1D.h"
+#include "DAQChartSpecification.h"
 #include "DataArrays.h"
 #include <array>
 #include <concepts>
@@ -103,6 +104,10 @@ class FixedBarbProbe : public WindBarbItem<FixedFrame>
 {
 public:
     using WindBarbItem::WindBarbItem;
+    using WindBarbItem::boundsY;
+    using WindBarbItem::fullSpanY;
+    using WindBarbItem::lowest;
+    using WindBarbItem::highest;
     using WindBarbItem::columnValues;
     using WindBarbItem::columnTime;
     using WindBarbItem::columnStart;
@@ -291,7 +296,13 @@ int main(int argc, char **argv)
         Source queuedSource;
         std::weak_ptr<const FixedFrame> weak;
         {
-            FixedBarbProbe item(barbConfig());
+            const auto spec = DAQChartSpecification::make<FixedRange, FixedRange>(-30, 30, 100);
+            auto config = barbConfig();
+            config.insert("minHeight", spec.value("rangeStart"));
+            config.insert("maxHeight", spec.value("rangeStop"));
+            FixedBarbProbe item(config);
+            check(item.boundsY(0.0, 1.0) == std::pair{10.0, 55.0} && item.fullSpanY() == 45.0,
+                  "empty barb takes both limits from the axis");
             QObject::connect(&queuedSource, &Source::fixedColumn, &item,
                 [&](const FixedFramePtr &frame) { item.appendColumn(frame); }, Qt::QueuedConnection);
             auto filling = std::make_shared<FixedFrame>(now, 0.5);
@@ -310,6 +321,8 @@ int main(int argc, char **argv)
                 && std::abs(item.columnStart(0) - 5) < 1e-9
                 && std::abs(item.columnStep(0) - 7.5) < 1e-9,
                 "queued static frame retains identity, missing values, timestamp and projected grid");
+            check(item.lowest() == 5.0 && item.highest() == 20.0,
+                  "unmasked barb uses both projected height limits");
             for (int i = 1; i <= 3; ++i)
                 item.appendColumn(std::make_shared<const FixedFrame>(now + std::chrono::seconds(i), 0.5));
             check(weak.expired(), "static frame released after history overwrites its last owner");
@@ -318,6 +331,19 @@ int main(int argc, char **argv)
             item.appendColumn(last);
         }
         check(weak.expired(), "destroying typed chart releases final frame");
+    }
+    {
+        const auto spec = DAQChartSpecification::make<FixedRange, FixedRange>(-30, 30, 100, 1);
+        auto config = barbConfig();
+        config.insert("minHeight", spec.value("rangeStart"));
+        config.insert("maxHeight", spec.value("rangeStop"));
+        config.insert("rangeMask", spec.value("rangeMask"));
+        FixedBarbProbe item(config);
+        check(item.boundsY(0.0, 1.0) == std::pair{0.0, 30.0},
+              "empty masked barb shifts both endpoints to the first visible gate");
+        item.appendColumn(std::make_shared<const FixedFrame>(now, 0.5));
+        check(item.lowest() == 0.0 && item.highest() == 7.5,
+              "loaded masked barb shifts both projected height limits");
     }
     Source source;
     qRegisterMetaType<TestWindFrame>();
