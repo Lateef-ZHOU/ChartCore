@@ -304,7 +304,7 @@ public:
         {
             std::vector<double> expected;
             expected.reserve(static_cast<std::size_t>(axes_->rows) + 1);
-            const double origin = mask == 0 ? 0.0 : Range::at(mask);
+            const double origin = mask == 0 ? 0.0 : Grid::rowAxis.at(mask);
             for (int i = mask; i <= Range::count; ++i) expected.push_back(Range::edges[i] - origin);
             if (!std::ranges::equal(axes_->rowEdges, expected)) return false;
         }

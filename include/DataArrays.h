@@ -24,8 +24,8 @@ public:
         : Winds{}, TimePoint(time), scale(scaleValue) {}
     DISABLE_COPY_MOVE(TimedArray1D)
 
-    [[nodiscard]] double position(const std::size_t index) const noexcept { return Range::at(index) * scale; }
-    [[nodiscard]] double start() const noexcept { return Range::at(0) * scale; }
+    [[nodiscard]] double position(const std::size_t index) const noexcept { return axis.at(index) * scale; }
+    [[nodiscard]] double start() const noexcept { return axis.at(0) * scale; }
     [[nodiscard]] double step() const noexcept requires (Range::uniform) { return Range::step * scale; }
 
     [[nodiscard]] std::span<const std::optional<LinAlg::Vec3>, static_cast<std::size_t>(Range::count)> values() const & noexcept

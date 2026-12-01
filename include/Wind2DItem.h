@@ -143,7 +143,7 @@ private:
         {
             std::vector<double> expected;
             expected.reserve(static_cast<std::size_t>(rowCount_) + 1);
-            const double origin = mask == 0 ? 0.0 : Range::at(mask);
+            const double origin = mask == 0 ? 0.0 : Array1D<Range>::axis.at(mask);
             for (int i = mask; i <= Range::count; ++i) expected.push_back(Range::edges[i] - origin);
             if (!std::ranges::equal(edges_, expected)) return;
         }
