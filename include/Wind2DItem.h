@@ -93,7 +93,7 @@ public:
             qFatal("Invalid wind profile configuration.");
         if (edgeValue.isValid())
         {
-            if (edges.size() != static_cast<std::size_t>(rows) + 1)
+            if (edges.size() != static_cast<std::size_t>(rows))
                 qFatal("Invalid non-uniform wind profile configuration.");
         }
         else if (!value.value("rangeStart").isValid() || !std::isfinite(start) || !std::isfinite(spacing) || spacing <= 0)
@@ -143,9 +143,9 @@ private:
         else
         {
             std::vector<double> expected;
-            expected.reserve(static_cast<std::size_t>(rowCount_) + 1);
+            expected.reserve(static_cast<std::size_t>(rowCount_));
             const double origin = mask == 0 ? 0.0 : Array1D<Range>::axis.at(mask);
-            for (auto i = mask; i <= Range::count; ++i) expected.push_back(Range::edges[i] - origin);
+            for (auto i = mask; i < Range::count; ++i) expected.push_back(Range::edges[i] - origin);
             if (!std::ranges::equal(edges_, expected)) return;
         }
         QList<QPointF> &points = series_[0].points;
@@ -167,7 +167,7 @@ protected:
         if (edges_.empty())
             ChartThinning::thinUniform(0.5, 1.0, rowCount_, yAxis_.lo, yAxis_.hi, bucket, 2, out);
         else
-            ChartThinning::thinIrregular(edges_.first(rowCount_), yAxis_.lo, yAxis_.hi, bucket, 2, out);
+            ChartThinning::thinIrregular(edges_, yAxis_.lo, yAxis_.hi, bucket, 2, out);
         for (int index : breaks_) out.append(index);
         std::sort(out.begin(), out.end());
         out.erase(std::unique(out.begin(), out.end()), out.end());
@@ -180,13 +180,17 @@ protected:
     [[nodiscard]] std::pair<double, double> boundsY(double, double) const override
     {
         if (edges_.empty()) return {0.0, static_cast<double>(rowCount_)};
+        if (edges_.size() == 1) return bucketed(edges_.front(), edges_.front(), 1.0);
         const auto [lo, hi] = std::minmax(edges_.front(), edges_.back());
         return {lo, hi};
     }
     // 界与视口、像素都无关 ⇒ 「满视口下的界宽」就是界宽本身。
     [[nodiscard]] double fullSpanX() const override { return static_cast<double>(valHi_ - valLo_); }
     [[nodiscard]] double fullSpanY() const override
-    { return edges_.empty() ? static_cast<double>(rowCount_) : std::abs(edges_.back() - edges_.front()); }
+    {
+        const auto [lo, hi] = boundsY(0, 0);
+        return hi - lo;
+    }
 
     // 刻度。横轴的视口单位就是要显示的量（m/s 或 dB），照数写。
     [[nodiscard]] QList<AxisText> ticksX(const double lo, const double hi, const int target) const override

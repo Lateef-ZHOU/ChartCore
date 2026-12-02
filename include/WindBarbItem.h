@@ -501,18 +501,19 @@ protected:
         const double heightSpan = maxHeight - minHeight;
         const int mask = value.value("rangeMask").toInt();
         if (bins < 1 || mask < 0 || capacity < 1 || !std::isfinite(column) || !std::isfinite(heightSpan)
-            || column <= 0 || heightSpan <= 0)
+            || column <= 0 || heightSpan < 0)
             qFatal("Invalid wind barb configuration.");
         heightBins_ = bins;
         rangeMask_ = mask;
         columnSeconds_ = column;
-        emptyHeightBounds_ = {minHeight, maxHeight};
+        emptyHeightBounds_ = heightSpan == 0.0
+            ? bucketed(minHeight, maxHeight, 1.0) : std::pair{minHeight, maxHeight};
         capacity_ = capacity;
         resetHistory(static_cast<std::size_t>(capacity));
         resetEmptyTimeAnchor();
         initializeTimeAxis(column);
-        yAxis_.lo = minHeight;
-        yAxis_.hi = maxHeight;
+        yAxis_.lo = emptyHeightBounds_.first;
+        yAxis_.hi = emptyHeightBounds_.second;
     }
 private:
     int capacity_ = 2;

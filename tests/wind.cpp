@@ -3,6 +3,7 @@
 #include "DataArrays.h"
 #include <array>
 #include <concepts>
+#include <cstddef>
 #include <span>
 #include <utility>
 #include <optional>
@@ -47,12 +48,14 @@ static void wait(int ms)
     loop.exec();
 }
 
-class UniformProbe : public Wind2DItem
+class Wind2DProbe : public Wind2DItem
 {
 public:
-    explicit UniformProbe(const QVariantMap &config) {
+    explicit Wind2DProbe(const QVariantMap &config) {
         classBegin(); setConfiguration(config); componentComplete();
     }
+    using Wind2DItem::boundsY;
+    using Wind2DItem::fullSpanY;
     using Wind2DItem::thin;
 };
 // 测试绘图的最小帧契约，刻意允许运行时非法网格；真实静态帧另有排队测试。
@@ -98,6 +101,13 @@ public:
     }
 };
 using FixedRange = LinearMapping<10.0, 15.0, 3>;
+struct SingleTableCoordinates final
+{
+    static constexpr std::size_t size = 1;
+    [[nodiscard]] static consteval std::array<double, size> makeCoordinates() noexcept { return {10.0}; }
+};
+static_assert(ValueObject<SingleTableCoordinates>);
+using SingleTableRange = MonotonicTableMapping<SingleTableCoordinates>;
 using FixedFrame = TimedArray1D<FixedRange>;
 using FixedFramePtr = std::shared_ptr<const FixedFrame>;
 class FixedBarbProbe : public WindBarbItem<FixedFrame>
@@ -232,7 +242,7 @@ int main(int argc, char **argv)
     const auto now = std::chrono::system_clock::now();
     const double nan = std::numeric_limits<double>::quiet_NaN();
     {
-        UniformProbe item(profileConfig(0));
+        Wind2DProbe item(profileConfig(0));
         item.setSize({600, 200});
         auto values = filled<Array1D<RadialRange<1000, 0, 60>>>(1);
         (*values)[100] = nan; (*values)[101] = nan;
@@ -247,7 +257,7 @@ int main(int argc, char **argv)
         item.applyHover(2.5);
         check(item.hover()->text.contains("120 m"), "gate 2 at start + 2 x spacing");
         check(item.configuration().value("rangeStart").toDouble() == 0, "range start is part of the creation configuration");
-        UniformProbe shifted(profileConfig(30));
+        Wind2DProbe shifted(profileConfig(30));
         shifted.setSize({600, 200});
         shifted.setRadialWind<RadialRange<1000, 30, 60>>(filled<Array1D<RadialRange<1000, 30, 60>>>(1));
         shifted.applyHover(2.5);
@@ -301,7 +311,7 @@ int main(int argc, char **argv)
             config.insert("minHeight", spec.value("rangeStart"));
             config.insert("maxHeight", spec.value("rangeStop"));
             FixedBarbProbe item(config);
-            check(item.boundsY(0.0, 1.0) == std::pair{10.0, 55.0} && item.fullSpanY() == 45.0,
+            check(item.boundsY(0.0, 1.0) == std::pair{10.0, 40.0} && item.fullSpanY() == 30.0,
                   "empty barb takes both limits from the axis");
             QObject::connect(&queuedSource, &Source::fixedColumn, &item,
                 [&](const FixedFramePtr &frame) { item.appendColumn(frame); }, Qt::QueuedConnection);
@@ -339,11 +349,30 @@ int main(int argc, char **argv)
         config.insert("maxHeight", spec.value("rangeStop"));
         config.insert("rangeMask", spec.value("rangeMask"));
         FixedBarbProbe item(config);
-        check(item.boundsY(0.0, 1.0) == std::pair{0.0, 30.0},
+        check(item.boundsY(0.0, 1.0) == std::pair{0.0, 15.0},
               "empty masked barb shifts both endpoints to the first visible gate");
         item.appendColumn(std::make_shared<const FixedFrame>(now, 0.5));
         check(item.lowest() == 0.0 && item.highest() == 7.5,
               "loaded masked barb shifts both projected height limits");
+    }
+    {
+        const auto spec = DAQChartSpecification::make<SingleTableRange, FixedRange>(-30, 30, 100);
+        check(spec.value("rows").toInt() == 1 && spec.value("rangeStart").toDouble() == 10.0
+            && spec.value("rangeStop").toDouble() == 10.0
+            && spec.value("rangeEdges").value<StaticRangeEdges>().values == std::vector{10.0},
+            "one table sample has one coordinate and equal endpoints");
+        auto radialConfig = spec;
+        radialConfig.insert("minimum", -30);
+        radialConfig.insert("maximum", 30);
+        Wind2DProbe radial(radialConfig);
+        check(radial.boundsY(0.0, 1.0) == std::pair{10.0, 11.0} && radial.fullSpanY() == 1.0,
+              "one table sample keeps a drawable profile view");
+        auto config = barbConfig();
+        config.insert("minHeight", spec.value("rangeStart"));
+        config.insert("maxHeight", spec.value("rangeStop"));
+        FixedBarbProbe barb(config);
+        check(barb.boundsY(0.0, 1.0) == std::pair{10.0, 11.0},
+              "equal sample endpoints keep a drawable empty barb view");
     }
     Source source;
     qRegisterMetaType<TestWindFrame>();

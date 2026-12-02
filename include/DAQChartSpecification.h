@@ -3,7 +3,7 @@
 #include <vector>
 #include "AxisMapping.h"
 
-// 只借用型号的静态距离门边界，QML 仅转交此值。
+// 转交型号的距离坐标，每个可见门对应一项。
 struct StaticRangeEdges
 {
     std::vector<double> values; // 遮蔽后的轴坐标（已归零），配置期构造一次
@@ -12,7 +12,8 @@ Q_DECLARE_METATYPE(StaticRangeEdges)
 
 // 绘图按递增轴定位与抽稀；映射本身允许单调递减，但图页只收递增轴。
 template<class T>
-concept IncreasingAxis = MappingLike<T> && (LinearMappingLike<T> || T{}.at(1) > T{}.at(0));
+concept IncreasingAxis = MappingLike<T>
+    && (LinearMappingLike<T> || T::count == 1 || T{}.at(1) > T{}.at(0));
 
 // 型号交入尺寸与数据范围；公共绘图默认值不属于设备族能力。
 struct DAQChartSpecification
@@ -45,7 +46,7 @@ struct DAQChartSpecification
                 {"barbCapacity", kBarbCapacity}, {"barbColumn", kBarbColumnSec},
                 {"rangeMask", rangeMask}};
         result.insert("rangeStart", first - origin);
-        result.insert("rangeStop", axis.at(Range::count) - origin);
+        result.insert("rangeStop", axis.at(Range::count - 1) - origin);
         if constexpr (LinearMappingLike<Range>)
         {
             result.insert("gateSpacing", Range::step);
@@ -53,8 +54,8 @@ struct DAQChartSpecification
         else
         {
             std::vector<double> edges;
-            edges.reserve(rows + 1);
-            for (auto i = mask; i <= Range::count; ++i) edges.push_back(Range::edges[i] - origin);
+            edges.reserve(rows);
+            for (auto i = mask; i < Range::count; ++i) edges.push_back(Range::edges[i] - origin);
             result.insert("rangeEdges", QVariant::fromValue(StaticRangeEdges{std::move(edges)}));
         }
         return result;

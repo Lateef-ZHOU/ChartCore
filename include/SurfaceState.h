@@ -42,7 +42,7 @@ struct SurfaceGrid
     {
         const bool validRows = rowEdges.empty()
             ? std::isfinite(rowStart) && std::isfinite(rowStep) && rowStep > 0.0
-            : rowEdges.size() == static_cast<std::size_t>(rows) + 1
+            : rowEdges.size() == static_cast<std::size_t>(rows)
                 && std::ranges::all_of(rowEdges, [](double x) { return std::isfinite(x); })
                 && std::ranges::adjacent_find(rowEdges, std::greater_equal<double>{}) == rowEdges.end();
         return rows > 0 && columns > 0 && validRows
