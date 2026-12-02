@@ -30,12 +30,15 @@ struct DAQChartSpecification
     static QVariantMap make(int windMin, int windMax, double powerMax, int rangeMask = 0)
     {
         static_assert(LinearMappingLike<Frequency>, "绘图列轴暂只支持均匀频率");
-        if (rangeMask < 0 || rangeMask >= Range::count) return {};
+        if (rangeMask < 0) return {};
+        const auto mask = static_cast<std::size_t>(rangeMask);
+        if (mask >= Range::count) return {};
+
         const Range axis{};
-        const int rows = Range::count - rangeMask;
-        const double first = axis.at(rangeMask);
-        const double origin = rangeMask == 0 ? 0.0 : first; // 遮蔽后，第一个可见门当图上的 0 m
-        QVariantMap result{{"rows", rows}, {"columns", Frequency::count},
+        const auto rows = Range::count - mask;
+        const double first = axis.at(mask);
+        const double origin = mask == 0 ? 0.0 : first; // 遮蔽后，第一个可见门当图上的 0 m
+        QVariantMap result{{"rows", static_cast<int>(rows)}, {"columns", static_cast<int>(Frequency::count)},
                 {"freqStart", Frequency::start}, {"freqStep", Frequency::step},
                 {"windMin", windMin}, {"windMax", windMax}, {"powerMax", powerMax},
                 {"cnrMin", kPlt2dCnrMin}, {"cnrMax", kPlt2dCnrMax},
@@ -50,8 +53,8 @@ struct DAQChartSpecification
         else
         {
             std::vector<double> edges;
-            edges.reserve(static_cast<std::size_t>(rows) + 1);
-            for (int i = rangeMask; i <= Range::count; ++i) edges.push_back(Range::edges[i] - origin);
+            edges.reserve(rows + 1);
+            for (auto i = mask; i <= Range::count; ++i) edges.push_back(Range::edges[i] - origin);
             result.insert("rangeEdges", QVariant::fromValue(StaticRangeEdges{std::move(edges)}));
         }
         return result;

@@ -130,9 +130,10 @@ private:
     template<class Range>
     void setValues(std::span<const double> data)
     {
-        if (rowCount_ < 0 || rowCount_ > Range::count) return;
-        const int mask = Range::count - rowCount_; // 遮蔽是绘图配置：图上第 0 门对应模型第 mask 门
-        const std::span<const double> visible = data.subspan(static_cast<std::size_t>(mask));
+        constexpr int rangeCount = static_cast<int>(Range::count);
+        if (rowCount_ < 0 || rowCount_ > rangeCount) return;
+        const auto mask = static_cast<std::size_t>(rangeCount - rowCount_); // 遮蔽是绘图配置：图上第 0 门对应模型第 mask 门
+        const std::span<const double> visible = data.subspan(mask);
         if (visible.size() != static_cast<std::size_t>(rowCount_)) return;
         if constexpr (LinearMappingLike<Range>)
         {
@@ -144,7 +145,7 @@ private:
             std::vector<double> expected;
             expected.reserve(static_cast<std::size_t>(rowCount_) + 1);
             const double origin = mask == 0 ? 0.0 : Array1D<Range>::axis.at(mask);
-            for (int i = mask; i <= Range::count; ++i) expected.push_back(Range::edges[i] - origin);
+            for (auto i = mask; i <= Range::count; ++i) expected.push_back(Range::edges[i] - origin);
             if (!std::ranges::equal(edges_, expected)) return;
         }
         QList<QPointF> &points = series_[0].points;

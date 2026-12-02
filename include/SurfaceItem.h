@@ -288,10 +288,11 @@ public:
         using Frequency = typename Grid::ColumnAxisType;
         if (!values) return false;
         static_assert(LinearMappingLike<Frequency>, "绘图列轴暂只支持均匀频率");
-        if (axes_->rows > Range::count) return false;
-        const int mask = Range::count - axes_->rows; // 遮蔽是绘图配置：图上 0 m 对应模型第 mask 门
+        constexpr int rangeCount = static_cast<int>(Range::count);
+        if (axes_->rows > rangeCount) return false;
+        const auto mask = static_cast<std::size_t>(rangeCount - axes_->rows); // 遮蔽是绘图配置：图上 0 m 对应模型第 mask 门
         // QML 创建配置仍是运行期边界，不能将另一规格的数组按本图尺寸重排。
-        if (axes_->columns != Frequency::count
+        if (axes_->columns != static_cast<int>(Frequency::count)
             || axes_->columnStart != Frequency::start || axes_->columnStep != Frequency::step)
             return false;
         if constexpr (LinearMappingLike<Range>)
@@ -305,11 +306,11 @@ public:
             std::vector<double> expected;
             expected.reserve(static_cast<std::size_t>(axes_->rows) + 1);
             const double origin = mask == 0 ? 0.0 : Grid::rowAxis.at(mask);
-            for (int i = mask; i <= Range::count; ++i) expected.push_back(Range::edges[i] - origin);
+            for (auto i = mask; i <= Range::count; ++i) expected.push_back(Range::edges[i] - origin);
             if (!std::ranges::equal(axes_->rowEdges, expected)) return false;
         }
         const std::span<const double> all(values->begin(), values->size());
-        return setValues(all.subspan(static_cast<std::size_t>(mask) * Frequency::count), low, high);
+        return setValues(all.subspan(mask * Frequency::count), low, high);
     }
 private:
     // 已到数值绘制边界，借用仅持续到本次调用结束；原帧由调用方保活。
