@@ -129,7 +129,7 @@ protected:
     virtual double columnHeightScale(int i) const = 0;
     virtual double columnBase(int) const { return 0.0; } // 图上 0 m 对应的绝对高度（遮蔽后归零）
     virtual std::span<const double> rangeEdges() const = 0;
-    virtual std::span<const std::optional<LinAlg::Vec3>> columnValues(int i) const = 0;
+    virtual std::span<const std::optional<LinAlg::ColumnVector<3>>> columnValues(int i) const = 0;
     virtual void resetHistory(std::size_t capacity) = 0;
     int minimumLayers() const { return heightBins_; }
     // 绘图遮蔽：图上第 0 门对应模型第 rangeMask 门。
@@ -235,7 +235,7 @@ protected:
                 {
                     const auto &wind = values[k];
                     if (!wind) continue; // 桶里的首门缺测：这一格不画，不往后找。
-                    const double s = std::hypot(wind->x(), wind->y());
+                    const double s = std::hypot((*wind)(0, 0), (*wind)(1, 0));
                     if (!std::isfinite(s)) continue;
                     const double mid = (std::floor(height(k) / binM) + 0.5) * binM;
                     if (mid + halfY < yAxis_.lo || mid - halfY > yAxis_.hi)
@@ -247,7 +247,7 @@ protected:
 
         // 第一趟：数顶点
         int vertices = 0;
-        eachBarb([&](double, double, const double s, const LinAlg::Vec3 &) { vertices += barbUnits(s) * 6; });
+        eachBarb([&](double, double, const double s, const LinAlg::ColumnVector<3> &) { vertices += barbUnits(s) * 6; });
         if (vertices == 0)
             return nothingToDraw();
 
@@ -257,7 +257,7 @@ protected:
         geometry->setDrawingMode(QSGGeometry::DrawTriangles);
         QSGGeometry::ColoredPoint2D *v = geometry->vertexDataAsColoredPoint2D();
         int n = 0;
-        eachBarb([&](const double x, const double y, const double s, const LinAlg::Vec3 &wind) {
+        eachBarb([&](const double x, const double y, const double s, const LinAlg::ColumnVector<3> &wind) {
             n += writeBarb(v + n, x, y, s, wind, barbSize, legible(colorForSpeed(s))); // 色带是固定色，按当前背景压到看得清
         });
         Q_ASSERT(n == vertices); // 两趟的计数必须一字不差：writeSegmentColored 恒写 6，barbUnits 与 writeBarb 分支一一对上
@@ -366,15 +366,15 @@ private:
     }
     // 写一根风羽，返回写入的顶点数
     // 一根风羽 = 杆 + 若干羽毛（或静风标记），每样都是一段粗线。
-    static int writeBarb(QSGGeometry::ColoredPoint2D *v, double x, double y, double speed, const LinAlg::Vec3 &wind,
+    static int writeBarb(QSGGeometry::ColoredPoint2D *v, double x, double y, double speed, const LinAlg::ColumnVector<3> &wind,
                          double sizePx, const QColor &color)
     {
         const double half = kBarbLineWidth / 2.0;
         int n = 0;
 
         // 杆指向来风：ENU 的东/北分量取反，再转换到屏幕右/下坐标；静风不做除法。
-        const double ux = speed > 0.0 ? -wind.x() / speed : 0.0;
-        const double uy = speed > 0.0 ? wind.y() / speed : -1.0;
+        const double ux = speed > 0.0 ? -wind(0, 0) / speed : 0.0;
+        const double uy = speed > 0.0 ? wind(1, 0) / speed : -1.0;
         const double sx = -uy, sy = ux;                     // 羽毛伸出方向（杆的一侧）
 
         // 旋转原点 = 数据点 = 杆中点：杆头(无羽)、尾端(有羽)各朝相反方向伸出半根 sizePx，
@@ -597,7 +597,7 @@ protected:
         if constexpr (uniformGrid) return {};
         else return std::span<const double>(Frame::axis.edges).subspan(rangeMask());
     }
-    std::span<const std::optional<LinAlg::Vec3>> columnValues(int i) const override
+    std::span<const std::optional<LinAlg::ColumnVector<3>>> columnValues(int i) const override
     { return history_->at(i)->values().subspan(rangeMask()); }
     void resetHistory(std::size_t capacity) override { history_ = std::make_unique<History>(capacity); }
 private:

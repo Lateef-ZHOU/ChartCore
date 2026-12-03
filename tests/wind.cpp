@@ -61,12 +61,12 @@ public:
 // 测试绘图的最小帧契约，刻意允许运行时非法网格；真实静态帧另有排队测试。
 struct ChartFrameFixture : public RxTime {
     const double first, spacing;
-    const std::vector<std::optional<LinAlg::Vec3>> winds;
+    const std::vector<std::optional<LinAlg::ColumnVector<3>>> winds;
     ChartFrameFixture(std::chrono::system_clock::time_point time, double firstValue, double spacingValue,
-        std::vector<std::optional<LinAlg::Vec3>> data)
+        std::vector<std::optional<LinAlg::ColumnVector<3>>> data)
         : RxTime(time), first(firstValue), spacing(spacingValue), winds(std::move(data)) {}
     DISABLE_COPY_MOVE(ChartFrameFixture)
-    auto values() const & noexcept { return std::span<const std::optional<LinAlg::Vec3>>(winds); }
+    auto values() const & noexcept { return std::span<const std::optional<LinAlg::ColumnVector<3>>>(winds); }
     auto values() const && = delete;
     double start() const noexcept { return first; }
     double step() const noexcept { return spacing; }
@@ -87,10 +87,10 @@ public:
     using WindBarbItem::columnValues;
     using WindBarbItem::columnStart;
     using WindBarbItem::columnStep;
-    std::vector<QSGGeometry::ColoredPoint2D> geometry(const std::optional<LinAlg::Vec3> &wind)
+    std::vector<QSGGeometry::ColoredPoint2D> geometry(const std::optional<LinAlg::ColumnVector<3>> &wind)
     {
         const RxTime at(std::chrono::seconds(1000));
-        appendColumn(std::make_shared<const ChartFrameFixture>(at, 50, 60, std::vector<std::optional<LinAlg::Vec3>>{wind}));
+        appendColumn(std::make_shared<const ChartFrameFixture>(at, 50, 60, std::vector<std::optional<LinAlg::ColumnVector<3>>>{wind}));
         xAxis_.lo = 990; xAxis_.hi = 1010;
         yAxis_.lo = 0; yAxis_.hi = 100;
         QSGNode root;
@@ -228,7 +228,7 @@ static QVariantMap barbConfig()
 }
 static TestWindFrame frame(RxTime at, double startHeight)
 {
-    return std::make_shared<const ChartFrameFixture>(at, startHeight, 15.0, std::vector<std::optional<LinAlg::Vec3>>{LinAlg::Vec3{2, 1, 0}, LinAlg::Vec3{3, 2, 0}, LinAlg::Vec3{4, 3, 0}});
+    return std::make_shared<const ChartFrameFixture>(at, startHeight, 15.0, std::vector<std::optional<LinAlg::ColumnVector<3>>>{LinAlg::ColumnVector<3>{2, 1, 0}, LinAlg::ColumnVector<3>{3, 2, 0}, LinAlg::ColumnVector<3>{4, 3, 0}});
 }
 
 int main(int argc, char **argv)
@@ -272,7 +272,7 @@ int main(int argc, char **argv)
         check(item.columnCount() == 1 && item.columnValues(0).data() == first->winds.data(),
               "history shares whole immutable frame, no array copies");
         first.reset();
-        item.appendColumn(std::make_shared<const ChartFrameFixture>(now, 0.0, 0.0, std::vector<std::optional<LinAlg::Vec3>>{LinAlg::Vec3{1, 2, 3}}));
+        item.appendColumn(std::make_shared<const ChartFrameFixture>(now, 0.0, 0.0, std::vector<std::optional<LinAlg::ColumnVector<3>>>{LinAlg::ColumnVector<3>{1, 2, 3}}));
         check(item.columnCount() == 1, "invalid height grid rejected before ring changes");
         for (int i = 1; i <= 4; ++i)
             item.appendColumn(frame(now + std::chrono::seconds(i), i * 100));
@@ -289,13 +289,13 @@ int main(int argc, char **argv)
               "wind history resumes above last accepted timestamp");
     }
     {
-        const auto geometry = [](const std::optional<LinAlg::Vec3> &wind) {
+        const auto geometry = [](const std::optional<LinAlg::ColumnVector<3>> &wind) {
             BarbProbe item(QVariantMap{{"heightBins", 1}, {"capacity", 22},
                 {"columnSeconds", 1}, {"maxHeight", 100}});
             item.setSize({400, 400});
             return item.geometry(wind);
         };
-        const auto missing = geometry(std::nullopt), calm = geometry(LinAlg::Vec3::Zeros());
+        const auto missing = geometry(std::nullopt), calm = geometry(LinAlg::ColumnVector<3>{});
         check(missing.size() == 3 && missing[0].a == 0, "missing optional layer draws no wind glyph");
         check(calm.size() == 12 && std::all_of(calm.begin(), calm.end(), [](const auto &v) {
             return std::isfinite(v.x) && std::isfinite(v.y);
@@ -316,8 +316,8 @@ int main(int argc, char **argv)
             QObject::connect(&queuedSource, &Source::fixedColumn, &item,
                 [&](const FixedFramePtr &frame) { item.appendColumn(frame); }, Qt::QueuedConnection);
             auto filling = std::make_shared<FixedFrame>(now, 0.5);
-            (*filling)[0] = LinAlg::Vec3{0, 0, 0};
-            (*filling)[2] = LinAlg::Vec3{3, 4, -1};
+            (*filling)[0] = LinAlg::ColumnVector<3>{0, 0, 0};
+            (*filling)[2] = LinAlg::ColumnVector<3>{3, 4, -1};
             const auto *data = filling->data();
             FixedFramePtr frozen = std::move(filling);
             weak = frozen;
@@ -326,8 +326,8 @@ int main(int argc, char **argv)
             check(!weak.expired(), "queued message keeps original static frame alive");
             QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
             check(item.columnValues(0).data() == data && item.columnTime(0) == now
-                && item.columnValues(0)[0]->norm2() == 0 && !item.columnValues(0)[1]
-                && item.columnValues(0)[2]->z() == -1
+                && LinAlg::norm2(*item.columnValues(0)[0]) == 0 && !item.columnValues(0)[1]
+                && (*item.columnValues(0)[2])(2, 0) == -1
                 && std::abs(item.columnStart(0) - 5) < 1e-9
                 && std::abs(item.columnStep(0) - 7.5) < 1e-9,
                 "queued static frame retains identity, missing values, timestamp and projected grid");
@@ -433,8 +433,8 @@ Window {
     check(wind->hover() && wind->hover()->text.contains("45 m") && wind->hover()->text.contains("-2.000"),
           "QML forwards values onto start + k x spacing gates");
     for (int i = 0; i < 90; i += 5) {
-        std::vector<std::optional<LinAlg::Vec3>> winds;
-        for (int k = 0; k < 8; ++k) winds.emplace_back(LinAlg::Vec3(3 + k / 5.0, 2 + i / 10.0, 0));
+        std::vector<std::optional<LinAlg::ColumnVector<3>>> winds;
+        for (int k = 0; k < 8; ++k) winds.emplace_back(LinAlg::ColumnVector<3>(3 + k / 5.0, 2 + i / 10.0, 0));
         Q_EMIT source.column(std::make_shared<const ChartFrameFixture>(now - std::chrono::seconds(90 - i), 0.0, 7.5, std::move(winds)));
     }
     check(warnings == 0, "QML forwards typed immutable whole frame without type warnings");
