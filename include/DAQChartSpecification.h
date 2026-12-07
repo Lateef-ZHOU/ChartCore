@@ -1,9 +1,10 @@
 #pragma once
 #include <QVariantMap>
+#include <optional>
 #include <vector>
 #include "AxisMapping.h"
 
-// 转交创建期的静态斜距坐标。rangeEdges 逐门对应，gateEdges 还包含最后一门的终点。
+// 转交创建期的静态斜距坐标，每个可见门对应一项。
 struct StaticRangeEdges
 {
     std::vector<double> values;
@@ -27,8 +28,10 @@ struct DAQChartSpecification
 
 
     // 小规格表交 QML 装配。静态网格的行是斜距（m），列是频率（MHz）。
+    // lastGateEnd 传实际斜距，写入规格时按可见门使用的原点换算。
     template<class Range, class Frequency> requires IncreasingAxis<Range> && IncreasingAxis<Frequency>
-    static QVariantMap make(int windMin, int windMax, double powerMax, int rangeMask = 0)
+    static QVariantMap make(int windMin, int windMax, double powerMax, int rangeMask = 0,
+                            std::optional<double> lastGateEnd = std::nullopt)
     {
         static_assert(LinearMappingLike<Frequency>, "绘图列轴暂只支持均匀频率");
         if (rangeMask < 0) return {};
@@ -45,11 +48,16 @@ struct DAQChartSpecification
                 {"cnrMin", kPlt2dCnrMin}, {"cnrMax", kPlt2dCnrMax},
                 {"barbCapacity", kBarbCapacity}, {"barbColumn", kBarbColumnSec},
                 {"rangeMask", rangeMask}};
-        result.insert("rangeStart", first - origin);
+        const double rangeStart = first - origin;
+        result.insert("rangeStart", rangeStart);
         result.insert("rangeStop", axis.at(Range::count - 1) - origin);
+        if (lastGateEnd)
+            result.insert("lastGateEnd", *lastGateEnd - origin);
         if constexpr (LinearMappingLike<Range>)
         {
             result.insert("gateSpacing", Range::step);
+            if (!lastGateEnd)
+                result.insert("lastGateEnd", rangeStart + static_cast<double>(rows) * Range::step);
         }
         else
         {

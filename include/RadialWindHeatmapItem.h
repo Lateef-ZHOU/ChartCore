@@ -45,9 +45,21 @@ public:
 
     [[nodiscard]] QVariantMap configuration() const
     {
-        return {{"gateEdges", QVariant::fromValue(StaticRangeEdges{gateEdges_})},
-                {"capacity", capacity_}, {"intervalSeconds", timeAxis_.intervalSeconds()},
-                {"maximumSpeed", maximumSpeed_}};
+        QVariantMap result{{"capacity", capacity_}, {"intervalSeconds", timeAxis_.intervalSeconds()},
+                           {"maximumSpeed", maximumSpeed_}, {"rangeMask", rangeMask_}};
+        if (gateEdges_.empty())
+            return result;
+        const auto gateEnd = gateEdges_.end() - 1;
+        result.insert("rows", static_cast<int>(gateEdges_.size() - 1));
+        result.insert("rangeStart", gateEdges_.front());
+        result.insert("rangeStop", *(gateEnd - 1));
+        result.insert("lastGateEnd", *gateEnd);
+        if (gateSpacing_ > 0.0)
+            result.insert("gateSpacing", gateSpacing_);
+        else
+            result.insert("rangeEdges", QVariant::fromValue(StaticRangeEdges{
+                std::vector<double>(gateEdges_.begin(), gateEnd)}));
+        return result;
     }
 
     void setConfiguration(const QVariantMap &value)
@@ -59,7 +71,7 @@ public:
         configure(value);
     }
 
-    // 门边界的前 N 项是 N 个可见门的起点，末项是最后一门的结束位置。
+    // 用同一份通道规格核对遮蔽门数和可见轴，原帧只借读可见后缀。
     template<MappingLike Range>
     [[nodiscard]] bool appendColumn(RxTime begin, RxTime end, const std::shared_ptr<const Array1D<Range>> &frame)
     {
@@ -67,11 +79,20 @@ public:
             || (!history_->empty() && begin < static_cast<const RxTime &>(history_->back())))
             return false;
         const auto gates = gateEdges_.size() - 1;
-        if (gates > Range::count)
+        const auto mask = static_cast<std::size_t>(rangeMask_);
+        if (mask >= Range::count || gates != Range::count - mask)
             return false;
-        const auto mask = Range::count - gates;
-        for (std::size_t gate = 0; gate < gates; ++gate)
-            if (Array1D<Range>::axis.at(mask + gate) != gateEdges_[gate]) return false;
+        if constexpr (LinearMappingLike<Range>) {
+            if (!(gateSpacing_ > 0.0) || gateSpacing_ != Range::step
+                || gateEdges_.front() != (mask == 0 ? Range::start : 0.0))
+                return false;
+        } else {
+            if (gateSpacing_ > 0.0)
+                return false;
+            const double origin = mask == 0 ? 0.0 : Array1D<Range>::axis.at(mask);
+            for (std::size_t gate = 0; gate < gates; ++gate)
+                if (Array1D<Range>::axis.at(mask + gate) - origin != gateEdges_[gate]) return false;
+        }
 
         // 只保留可见门起点及原帧的控制块，绘制时取绝对值。
         std::shared_ptr<const double[]> values(frame, std::addressof((*frame)[mask]));
@@ -146,21 +167,45 @@ private:
 
     void configure(const QVariantMap &value)
     {
-        auto edges = value.value("gateEdges").value<StaticRangeEdges>().values;
         const int capacity = value.value("capacity").toInt();
+        const int rows = value.value("rows").toInt();
+        const int rangeMask = value.value("rangeMask").toInt();
         const double interval = value.value("intervalSeconds").toDouble();
         const double maximumSpeed = value.value("maximumSpeed", 24.0).toDouble();
-        if (capacity < 1 || edges.size() < 2
-            || edges.size() - 1 > static_cast<std::size_t>(std::numeric_limits<int>::max() / kVerticesPerCell / capacity)
-            || !std::ranges::all_of(edges, [](double v) { return std::isfinite(v); })
-            || std::ranges::adjacent_find(edges, std::greater_equal<double>{}) != edges.end()
-            || !std::isfinite(edges.back() - edges.front())
+        bool validEnd = false;
+        const double lastGateEnd = value.value("lastGateEnd").toDouble(&validEnd);
+        bool validStart = false;
+        const double start = value.value("rangeStart").toDouble(&validStart);
+        if (capacity < 1 || rows < 1 || rangeMask < 0
+            || rows > std::numeric_limits<int>::max() / kVerticesPerCell / capacity
+            || !validStart || !validEnd || (rangeMask > 0 && start != 0.0)
             || !std::isfinite(interval) || !(interval > 0.0)
             || !std::isfinite(maximumSpeed) || !(maximumSpeed > 0.0))
             qFatal("Invalid radial wind heatmap configuration.");
 
+        const auto rangeEdges = value.value("rangeEdges");
+        auto edges = rangeEdges.value<StaticRangeEdges>().values;
+        double spacing = 0.0;
+        if (!rangeEdges.isValid()) {
+            spacing = value.value("gateSpacing").toDouble();
+            if (!std::isfinite(spacing) || !(spacing > 0.0))
+                qFatal("Invalid radial wind heatmap gate spacing.");
+            edges.reserve(static_cast<std::size_t>(rows) + 1);
+            for (int gate = 0; gate < rows; ++gate)
+                edges.push_back(start + static_cast<double>(gate) * spacing);
+        }
+        if (edges.size() != static_cast<std::size_t>(rows) || edges.front() != start)
+            qFatal("Invalid radial wind heatmap range axis.");
+        edges.push_back(lastGateEnd);
+        if (!std::ranges::all_of(edges, [](double v) { return std::isfinite(v); })
+            || std::ranges::adjacent_find(edges, std::greater_equal<double>{}) != edges.end()
+            || !std::isfinite(edges.back() - edges.front()))
+            qFatal("Invalid radial wind heatmap gate edges.");
+
         history_ = std::make_unique<History>(static_cast<std::size_t>(capacity));
         capacity_ = capacity;
+        rangeMask_ = rangeMask;
+        gateSpacing_ = spacing;
         maximumSpeed_ = maximumSpeed;
         gateEdges_ = std::move(edges);
         timeAxis_.resetEmptyAnchor();
@@ -256,6 +301,8 @@ private:
     std::vector<double> gateEdges_;
     std::unique_ptr<History> history_;
     int capacity_ = 0;
+    int rangeMask_ = 0;
+    double gateSpacing_ = 0.0;
     double maximumSpeed_ = 24.0;
 };
 

@@ -167,8 +167,22 @@ static void radialWindHeatmap()
 {
     using Range = MonotonicTableMapping<ProfileTableCoordinates<65>>;
     using Frame = Array1D<Range>;
-    HeatmapProbe chart({{"gateEdges", QVariant::fromValue(StaticRangeEdges{{25.0, 40.0, 65.0, 125.0}})},
-        {"capacity", 3}, {"intervalSeconds", 1.0}, {"maximumSpeed", 24.0}});
+    const auto withHeatmapOptions = [](QVariantMap specification) {
+        specification.insert("capacity", 3);
+        specification.insert("intervalSeconds", 1.0);
+        specification.insert("maximumSpeed", 24.0);
+        return specification;
+    };
+    const auto sharedSpec = DAQChartSpecification::make<Range, FixedRange>(-30, 30, 100.0, 1, 125.0);
+    check(sharedSpec.value("rangeMask").toInt() == 1 && sharedSpec.value("rows").toInt() == 3
+        && sharedSpec.value("rangeEdges").value<StaticRangeEdges>().values == std::vector{0.0, 15.0, 40.0}
+        && sharedSpec.value("rangeStop").toDouble() == 40.0 && sharedSpec.value("lastGateEnd").toDouble() == 100.0,
+        "shared specification rebases gate starts and preserves the distinct last gate end");
+    check(!DAQChartSpecification::make<Range, FixedRange>(-30, 30, 100.0, 1).contains("lastGateEnd"),
+        "a table axis does not infer the physical end from its previous spacing");
+    HeatmapProbe chart(withHeatmapOptions(sharedSpec));
+    check(chart.configuration().value("rangeMask").toInt() == 1
+        && chart.configuration().value("lastGateEnd").toDouble() == 100.0, "heatmap preserves shared visibility and end");
     chart.setSize({800, 500});
     const QRectF plot(0, 0, 600, 200);
     QSGNode clip;
@@ -197,7 +211,7 @@ static void radialWindHeatmap()
     check(chart.appendColumn(at(5), at(6), makeFrame(2.0, std::numeric_limits<double>::infinity(), 1.0)),
         "acquisition after a time gap accepted");
     check(chart.xAxis().lo == 0.0 && chart.xAxis().hi == 6.0
-        && chart.yAxis().lo == 25.0 && chart.yAxis().hi == 125.0, "heatmap bounds cover the real cell edges");
+        && chart.yAxis().lo == 0.0 && chart.yAxis().hi == 100.0, "heatmap spans the rebased first gate through the actual end");
 
     check(chart.drawMarks(&clip, 0, plot) == 1 && geometry->vertexCount() == 42,
         "only seven finite cells contribute geometry");
@@ -224,6 +238,14 @@ static void radialWindHeatmap()
         "a radial-wind frame on different gate coordinates is rejected");
     check(chart.appendColumn(at(6), at(7), next) && firstLifetime.expired() && chart.xAxis().lo == 1.0,
         "overwriting the oldest acquisition releases its frame and advances the time bounds");
+
+    const auto linearSpec = DAQChartSpecification::make<FixedRange, FixedRange>(-30, 30, 100.0, 1);
+    HeatmapProbe linear(withHeatmapOptions(linearSpec));
+    linear.setSize({800, 500});
+    check(linear.appendColumn<FixedRange>(at(0), at(1), filled<Array1D<FixedRange>>(8.0))
+        && linear.yAxis().lo == 0.0 && linear.yAxis().hi == 30.0
+        && linear.configuration().value("gateSpacing").toDouble() == 15.0,
+        "a masked uniform frame uses shared spacing and includes the full last gate");
 }
 class Source : public QObject
 {

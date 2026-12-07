@@ -12,9 +12,11 @@
 
 `RadialWindHeatmapItem` 复用 `QuickChartItem` 的两轴映射和裁剪，以 `TimeAxis` 和 `WallClockHistory` 管理时间范围和帧历史。调用 `appendColumn(begin, end, frame)` 提交采集起止时刻与只读 `Array1D<Range>`，各列按实际时间区间铺色。采集区间按顺序接收，允许首尾相接和断档，重叠区间拒收。
 
-配置的 `gateEdges` 使用 `StaticRangeEdges`，依次给出所有可见门的真实斜距起点，再追加最后一门的终点。帧前部被遮蔽的门由可见门数确定。每格沿横纵两轴独立填满，边线和留缝均为零。颜色表示径向风速绝对值，缺测和时间断档保留背景。色标上限 `maximumSpeed` 默认 24 m/s，`capacity` 控制保留列数，`intervalSeconds` 给出空图时间跨度。Qt 调用入口和帧类型登记由具体通道提供。
+热图使用功率谱、径向风和 CNR 共用的通道规格。图窗创建时确定 `rangeMask`、可见门数和坐标，遮蔽后以首个可见门为 0 m。`rangeStop` 给出最后一门起点，`lastGateEnd` 给出该门的实际终点在图上的坐标。均匀轴可用固定门宽算出终点，表轴由通道向 `DAQChartSpecification::make()` 提供实际末门终点，规格会应用同一原点偏移。
 
-Windows MSVC Release 构建、公开头独立编译和 CTest 4/4 通过。合成用例检查不等门宽、不等时宽、相邻边界、缺测留白、正负同色和历史覆盖后的帧释放。
+每格沿横纵两轴独立填满，边线和留缝均为零。颜色表示径向风速绝对值，缺测和时间断档保留背景。色标上限 `maximumSpeed` 默认 24 m/s，`capacity` 控制保留列数，`intervalSeconds` 给出空图时间跨度。Qt 调用入口和帧类型登记由具体通道提供。
+
+Windows MSVC Release 构建、公开头独立编译和 CTest 4/4 通过。合成用例检查均匀轴和表轴的静态遮蔽、归零与末门终点，以及不等门宽、不等时宽、相邻边界、缺测留白、正负同色和历史覆盖后的帧释放。
 
 ## 2026-12-07：角度图历史（用户定）
 
