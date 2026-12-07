@@ -108,6 +108,14 @@ struct SingleTableCoordinates final
 };
 static_assert(ValueObject<SingleTableCoordinates>);
 using SingleTableRange = MonotonicTableMapping<SingleTableCoordinates>;
+template<int Last>
+struct ProfileTableCoordinates final
+{
+    static constexpr std::size_t size = 4;
+    [[nodiscard]] static consteval std::array<double, size> makeCoordinates() noexcept
+    { return {10.0, 25.0, 40.0, static_cast<double>(Last)}; }
+};
+static_assert(ValueObject<ProfileTableCoordinates<65>>);
 using FixedFrame = TimedArray1D<FixedRange>;
 using FixedFramePtr = std::shared_ptr<const FixedFrame>;
 class FixedBarbProbe : public WindBarbItem<FixedFrame>
@@ -262,6 +270,37 @@ int main(int argc, char **argv)
         shifted.setRadialWind<RadialRange<1000, 30, 60>>(filled<Array1D<RadialRange<1000, 30, 60>>>(1));
         shifted.applyHover(2.5);
         check(shifted.hover()->text.contains("150 m"), "explicit range start shifts every gate");
+    }
+    {
+        using Range = MonotonicTableMapping<ProfileTableCoordinates<65>>;
+        using WrongRange = MonotonicTableMapping<ProfileTableCoordinates<66>>;
+        auto config = DAQChartSpecification::make<Range, FixedRange>(-30, 30, 100, 1);
+        config.insert("minimum", -30);
+        config.insert("maximum", 30);
+        Wind2DProbe plot(config);
+        plot.setSize({600, 200});
+
+        auto radial = filled<Array1D<Range>>(99.0);
+        (*radial)[1] = 3.5;
+        plot.setRadialWind<Range>(radial);
+        plot.applyHover(0.0);
+        check(plot.hover() && plot.hover()->at == 0.0 && plot.hover()->text.endsWith("3.500"),
+              "masked table accepts the radial frame and starts at its first visible gate");
+
+        auto cnr = filled<Array1D<Range>>(4.0);
+        (*cnr)[3] = 7.25;
+        plot.setCNR<Range>(cnr);
+        plot.applyHover(40.0);
+        check(plot.hover() && plot.hover()->at == 40.0 && plot.hover()->text.endsWith("7.250"),
+              "masked table accepts matching CNR at the shifted last gate");
+
+        plot.setCNR<WrongRange>(filled<Array1D<WrongRange>>(12.0));
+        plot.applyHover(0.0);
+        check(plot.hover() && plot.hover()->text.endsWith("4.000"),
+              "a mismatch at the last table coordinate must leave the first gate intact");
+        plot.applyHover(40.0);
+        check(plot.hover() && plot.hover()->text.endsWith("7.250"),
+              "a mismatched table frame must leave the last gate intact");
     }
     {
         BarbProbe item(barbConfig());

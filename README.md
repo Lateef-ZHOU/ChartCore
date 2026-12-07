@@ -54,6 +54,8 @@ Windows MSVC Release 构建、公开头独立编译和 CTest 4/4 通过。临时
 
 非均匀径向风和 CNR 共用型号的静态距离门边界，按实际斜距定位、抽稀和拾取。风羽按每列的仰角投影同一距离表，并按投影高度抽稀。功率谱曲面同样按斜距（m）标注，非均匀网格复用静态门边界，使曲面行间距与实际距离成比例。Windows Release CTest 4/4 通过。
 
+2026-12-07：径向风和 CNR 接收非均匀帧时，直接逐项比较图窗坐标与型号静态轴。比较时沿用遮蔽后的坐标偏移，有任何差异就保留上一帧显示值。
+
 ## 2026-11-20：轴配置迁入 SurfaceGrid（用户定）
 
 `SurfaceGrid` 从仅含行列数扩充为同时持有两条物理轴的起点与步长，并提供 `hasValidAxes`/`sameAxes`/`rowPosition`/`columnPosition`。功率谱创建配置、显示快照与坐标标注不再引用 Algorithm 的 `LinearArray2D`；`LinearSpectrumPtr` 替换为 `std::shared_ptr<const SurfaceGrid>`。数值仍通过 `std::span<const double>` 传入，轴对象只描述网格。渲染、抽稀、四束历史与取消链不变。

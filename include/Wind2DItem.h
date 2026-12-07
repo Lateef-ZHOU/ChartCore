@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <functional>
 #include <cmath>
+#include <ranges>
 #include <utility>
 #include <QColor>
 #include <QList>
@@ -142,10 +143,9 @@ private:
         }
         else
         {
-            std::vector<double> expected;
-            expected.reserve(static_cast<std::size_t>(rowCount_));
             const double origin = mask == 0 ? 0.0 : Array1D<Range>::axis.at(mask);
-            for (auto i = mask; i < Range::count; ++i) expected.push_back(Range::edges[i] - origin);
+            const auto expected = std::span{Range::edges}.subspan(mask)
+                | std::views::transform([origin](double coordinate) { return coordinate - origin; });
             if (!std::ranges::equal(edges_, expected)) return;
         }
         QList<QPointF> &points = series_[0].points;
