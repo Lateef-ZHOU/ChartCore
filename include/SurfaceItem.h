@@ -252,7 +252,7 @@ public:
         connect(this, &QQuickItem::paletteChanged, this, &SurfaceItem::syncPalette);
         syncPalette();
     }
-    // 创建期配置：QML 必填，组件完成后固定。
+    // 完整配置在创建期交入，运行期可单独调整斜距轴。
     QVariantMap configuration() const
     {
         QVariantMap result{{"rows", axes_->rows}, {"columns", axes_->columns}, {"rowStart", axes_->rowStart}, {"rowStep", axes_->rowStep},
@@ -267,18 +267,18 @@ public:
             qmlWarning(this) << "Chart configuration is creation-only.";
             return;
         }
-        // 创建时固定坐标轴，收到谱时核对其规格与配置一致。
-        const auto rowEdges = value.value("rowEdges");
-        auto axes = std::make_shared<const SurfaceGrid>(
-            value.value("rows").toInt(), value.value("columns").toInt(),
-            value.value("rowStart").toDouble(), value.value("rowStep").toDouble(),
-            value.value("columnStart").toDouble(), value.value("columnStep").toDouble(),
-            rowEdges.value<StaticRangeEdges>().values);
-        if (axes->rows < 2 || axes->columns < 2 || qint64(axes->rows) * axes->columns > std::numeric_limits<int>::max() / 6
-            || !value.value("rowStart").isValid() || !value.value("columnStart").isValid() || !axes->hasValidAxes()
-            || (rowEdges.isValid() && axes->rowEdges.empty()))
-            qFatal("Invalid surface grid.");
-        axes_ = std::move(axes);
+        if (!configureGrid(value)) qFatal("Invalid surface grid.");
+    }
+
+    // 控制器更新斜距轴后用最新谱重新准备显示快照。
+    Q_INVOKABLE bool setDistanceRange(const QVariantMap &range)
+    {
+        auto grid = configuration();
+        grid["rows"] = range.value("rows");
+        grid["rowStart"] = range.value("rangeStart");
+        grid["rowStep"] = range.value("gateSpacing", 1.0);
+        grid["rowEdges"] = range.value("rangeEdges");
+        return configureGrid(grid);
     }
 
     // 首帧前只生成显示零平面，不分配虚构的业务功率谱。
@@ -315,6 +315,22 @@ public:
         return setValues(all.subspan(mask * Frequency::count), low, high);
     }
 private:
+    bool configureGrid(const QVariantMap &value)
+    {
+        const auto rowEdges = value.value("rowEdges");
+        auto axes = std::make_shared<const SurfaceGrid>(
+            value.value("rows").toInt(), value.value("columns").toInt(),
+            value.value("rowStart").toDouble(), value.value("rowStep").toDouble(),
+            value.value("columnStart").toDouble(), value.value("columnStep").toDouble(),
+            rowEdges.value<StaticRangeEdges>().values);
+        if (axes->rows < 2 || axes->columns < 2 || qint64(axes->rows) * axes->columns > std::numeric_limits<int>::max() / 6
+            || !value.value("rowStart").isValid() || !value.value("columnStart").isValid() || !axes->hasValidAxes()
+            || (rowEdges.isValid() && axes->rowEdges.empty()))
+            return false;
+        axes_ = std::move(axes);
+        return true;
+    }
+
     // 已到数值绘制边界，借用仅持续到本次调用结束；原帧由调用方保活。
     bool setValues(std::span<const double> values, double low, double high)
     {
@@ -390,7 +406,7 @@ private:
         foreground_ = palette->property("text").value<QColor>();
         update();
     }
-    std::shared_ptr<const SurfaceGrid> axes_ = std::make_shared<const SurfaceGrid>(); // 配置给出的初始网格（不带元素）
+    std::shared_ptr<const SurfaceGrid> axes_ = std::make_shared<const SurfaceGrid>();
     SurfaceAxesItem *const axisItem_;
     PreparedSurface surface_;
     SurfaceCamera camera_;

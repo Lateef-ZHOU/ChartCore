@@ -8,11 +8,17 @@
 
 时间轴整理已通过 Windows MSVC Release 构建、公开头独立编译和 CTest 4/4。QML 类型声明仅有源码行号变化，`qmllint` 的三条提示与 3.2.1 基线一致。
 
+## 2026-12-07：运行期调整可见距离门（用户定）
+
+图窗用通道规格创建，控制器可通过 `setDistanceRange()` 更新可见斜距和遮蔽。功率谱用当前选择的谱重画，径向风和 CNR 从保活的完整帧重新取可见值。热图和风羽图沿用完整帧历史，按新遮蔽重绘已有列。曲面继续在图页呈现时准备显示数据。
+
+Windows Release、公开头编译及 ChartCore CTest 4/4 通过。热图回归核对解除遮蔽后现有历史重新显示近端门。首次并行运行的遥测拖动用例未通过，独立复跑和随后的串行全套均通过。QML 检查退出 0，提示涉及具体型号才提供的 `setData` 接口。
+
 ## 2026-12-07：径向风热度图（用户定）
 
 `RadialWindHeatmapItem` 复用 `QuickChartItem` 的两轴映射和裁剪，以 `TimeAxis` 和 `WallClockHistory` 管理时间范围和帧历史。调用 `appendColumn(begin, end, frame)` 提交采集起止时刻与只读 `Array1D<Range>`，各列按实际时间区间铺色。采集区间按顺序接收，允许首尾相接和断档，重叠区间拒收。
 
-热图使用功率谱、径向风和 CNR 共用的通道规格。图窗创建时确定 `rangeMask`、可见门数和坐标，遮蔽后以首个可见门为 0 m。`rangeStop` 给出最后一门起点，`lastGateEnd` 给出该门的实际终点在图上的坐标。均匀轴可用固定门宽算出终点，表轴由通道向 `DAQChartSpecification::make()` 提供实际末门终点，规格会应用同一原点偏移。
+热图使用功率谱、径向风和 CNR 共用的通道规格。图窗创建时接收初始 `rangeMask`、可见门数和坐标，遮蔽后以首个可见门为 0 m。`rangeStop` 给出最后一门起点，`lastGateEnd` 给出该门的实际终点在图上的坐标。均匀轴可用固定门宽算出终点，表轴由通道向 `DAQChartSpecification::make()` 提供实际末门终点，规格会应用同一原点偏移。
 
 每格沿横纵两轴独立填满，边线和留缝均为零。颜色表示径向风速绝对值，缺测和时间断档保留背景。色标上限 `maximumSpeed` 默认 24 m/s，`capacity` 控制保留列数，`intervalSeconds` 给出空图时间跨度。Qt 调用入口和帧类型登记由具体通道提供。
 

@@ -110,7 +110,7 @@ public:
     {
         return {{"heightBins", heightBins_}, {"capacity", capacity_},
                 {"columnSeconds", columnSeconds_}, {"minHeight", emptyHeightBounds_.first},
-                {"maxHeight", emptyHeightBounds_.second}};
+                {"maxHeight", emptyHeightBounds_.second}, {"rangeMask", rangeMask_}};
     }
     void setConfiguration(const QVariantMap &value)
     {
@@ -119,6 +119,22 @@ public:
             return;
         }
         configure(value);
+    }
+
+    Q_INVOKABLE bool setDistanceRange(const QVariantMap &range)
+    {
+        const int mask = range.value("rangeMask", -1).toInt();
+        const double minHeight = range.value("rangeStart").toDouble();
+        const double maxHeight = range.value("rangeStop").toDouble();
+        const double span = maxHeight - minHeight;
+        if (mask < 0 || !std::isfinite(span) || span < 0.0) return false;
+        for (int i = 0; i < columnCount(); ++i)
+            if (static_cast<std::size_t>(mask) + heightBins_ > columnValues(i).size() + rangeMask_) return false;
+        rangeMask_ = mask;
+        emptyHeightBounds_ = span == 0.0 ? bucketed(minHeight, maxHeight, 1.0) : std::pair{minHeight, maxHeight};
+        clearHover();
+        dataChanged();
+        return true;
     }
 
 protected:

@@ -71,7 +71,19 @@ public:
         configure(value);
     }
 
-    // 用同一份通道规格核对遮蔽门数和可见轴，原帧只借读可见后缀。
+    Q_INVOKABLE bool setDistanceRange(const QVariantMap &range)
+    {
+        const auto rows = range.value("rows").toInt();
+        const auto mask = range.value("rangeMask").toInt();
+        if (!history_ || qint64(rows) + mask != qint64(gateEdges_.size() - 1) + rangeMask_
+            || !configureDistanceRange(range, capacity_))
+            return false;
+        clearHover();
+        dataChanged();
+        return true;
+    }
+
+    // 历史共享完整原帧，绘制时按当前遮蔽取可见后缀。
     template<MappingLike Range>
     [[nodiscard]] bool appendColumn(RxTime begin, RxTime end, const std::shared_ptr<const Array1D<Range>> &frame)
     {
@@ -94,8 +106,7 @@ public:
                 if (Array1D<Range>::axis.at(mask + gate) - origin != gateEdges_[gate]) return false;
         }
 
-        // 只保留可见门起点及原帧的控制块，绘制时取绝对值。
-        std::shared_ptr<const double[]> values(frame, std::addressof((*frame)[mask]));
+        std::shared_ptr<const double[]> values(frame, std::addressof((*frame)[0]));
         if (!history_->append({end, {begin, std::move(values)}}))
             return false;
         dataChanged();
@@ -168,20 +179,30 @@ private:
     void configure(const QVariantMap &value)
     {
         const int capacity = value.value("capacity").toInt();
-        const int rows = value.value("rows").toInt();
-        const int rangeMask = value.value("rangeMask").toInt();
         const double interval = value.value("intervalSeconds").toDouble();
         const double maximumSpeed = value.value("maximumSpeed", 24.0).toDouble();
+        if (capacity < 1 || !std::isfinite(interval) || !(interval > 0.0)
+            || !std::isfinite(maximumSpeed) || !(maximumSpeed > 0.0) || !configureDistanceRange(value, capacity))
+            qFatal("Invalid radial wind heatmap configuration.");
+        history_ = std::make_unique<History>(static_cast<std::size_t>(capacity));
+        capacity_ = capacity;
+        maximumSpeed_ = maximumSpeed;
+        timeAxis_.resetEmptyAnchor();
+        timeAxis_.initialize(xAxis_, interval, std::nullopt);
+    }
+
+    bool configureDistanceRange(const QVariantMap &value, int capacity)
+    {
+        const int rows = value.value("rows").toInt();
+        const int rangeMask = value.value("rangeMask").toInt();
         bool validEnd = false;
         const double lastGateEnd = value.value("lastGateEnd").toDouble(&validEnd);
         bool validStart = false;
         const double start = value.value("rangeStart").toDouble(&validStart);
-        if (capacity < 1 || rows < 1 || rangeMask < 0
+        if (rows < 1 || rangeMask < 0
             || rows > std::numeric_limits<int>::max() / kVerticesPerCell / capacity
-            || !validStart || !validEnd || (rangeMask > 0 && start != 0.0)
-            || !std::isfinite(interval) || !(interval > 0.0)
-            || !std::isfinite(maximumSpeed) || !(maximumSpeed > 0.0))
-            qFatal("Invalid radial wind heatmap configuration.");
+            || !validStart || !validEnd || (rangeMask > 0 && start != 0.0))
+            return false;
 
         const auto rangeEdges = value.value("rangeEdges");
         auto edges = rangeEdges.value<StaticRangeEdges>().values;
@@ -189,29 +210,25 @@ private:
         if (!rangeEdges.isValid()) {
             spacing = value.value("gateSpacing").toDouble();
             if (!std::isfinite(spacing) || !(spacing > 0.0))
-                qFatal("Invalid radial wind heatmap gate spacing.");
+                return false;
             edges.reserve(static_cast<std::size_t>(rows) + 1);
             for (int gate = 0; gate < rows; ++gate)
                 edges.push_back(start + static_cast<double>(gate) * spacing);
         }
         if (edges.size() != static_cast<std::size_t>(rows) || edges.front() != start)
-            qFatal("Invalid radial wind heatmap range axis.");
+            return false;
         edges.push_back(lastGateEnd);
         if (!std::ranges::all_of(edges, [](double v) { return std::isfinite(v); })
             || std::ranges::adjacent_find(edges, std::greater_equal<double>{}) != edges.end()
             || !std::isfinite(edges.back() - edges.front()))
-            qFatal("Invalid radial wind heatmap gate edges.");
+            return false;
 
-        history_ = std::make_unique<History>(static_cast<std::size_t>(capacity));
-        capacity_ = capacity;
         rangeMask_ = rangeMask;
         gateSpacing_ = spacing;
-        maximumSpeed_ = maximumSpeed;
         gateEdges_ = std::move(edges);
-        timeAxis_.resetEmptyAnchor();
-        timeAxis_.initialize(xAxis_, interval, std::nullopt);
         yAxis_.lo = gateEdges_.front();
         yAxis_.hi = gateEdges_.back();
+        return true;
     }
 
     [[nodiscard]] static double seconds(RxTime time)
@@ -271,7 +288,7 @@ private:
             auto bottom = static_cast<float>(yAxis_.toPixel(gateEdges_[firstGate], plot.bottom(), plot.top()));
             for (auto gate = firstGate; gate < lastGate; ++gate) {
                 const auto top = static_cast<float>(yAxis_.toPixel(gateEdges_[gate + 1], plot.bottom(), plot.top()));
-                const double value = column->values[gate];
+                const double value = column->values[rangeMask_ + gate];
                 if (std::isfinite(value) && right > left && bottom > top) {
                     const auto color = colorAt(std::min(std::abs(value) / maximumSpeed_, 1.0));
                     writeCell(vertices + written, left, right, top, bottom, color);

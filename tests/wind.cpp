@@ -233,6 +233,13 @@ static void radialWindHeatmap()
     check(color(0) == color(2) && color(0) != color(1) && color(1)[3] == 255,
         "positive and negative speeds share a color and measured zero remains visible");
 
+    const auto unmasked = DAQChartSpecification::make<Range, FixedRange>(-30, 30, 100.0, 0, 125.0);
+    check(chart.setDistanceRange(unmasked) && chart.xAxis().lo == 0.0 && chart.xAxis().hi == 6.0
+        && chart.yAxis().hi == 125.0, "changing the mask reuses the retained time history");
+    check(chart.drawMarks(&clip, 0, plot) == 1 && geometry->vertexCount() == 60,
+        "removing the mask exposes the first gate of each historical frame");
+    check(chart.setDistanceRange(sharedSpec), "restoring the mask keeps the same history");
+
     using WrongRange = MonotonicTableMapping<ProfileTableCoordinates<66>>;
     check(!chart.appendColumn<WrongRange>(at(6), at(7), filled<Array1D<WrongRange>>(6.0)),
         "a radial-wind frame on different gate coordinates is rejected");

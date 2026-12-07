@@ -60,7 +60,7 @@ public:
         initializeInteraction(true, false);
         series_.append(Series{});
     }
-    // 创建期配置：QML 必填，组件完成后固定。
+    // 创建期交量程和样式，运行期可单独调整斜距轴。
     QVariantMap configuration() const
     {
         QVariantMap result{{"rows", rowCount_},
@@ -73,7 +73,7 @@ public:
                 {"color", series_[0].color},
                 {"rightAxis", yOnRight()}};
         if (!edges_.empty())
-            result.insert("rangeEdges", QVariant::fromValue(StaticRangeEdges{std::vector<double>(edges_.begin(), edges_.end())}));
+            result.insert("rangeEdges", QVariant::fromValue(StaticRangeEdges{edges_}));
         return result;
     }
     void setConfiguration(const QVariantMap &value)
@@ -83,59 +83,64 @@ public:
             qmlWarning(this) << "Chart configuration is creation-only.";
             return;
         }
-        const int rows = value.value("rows").toInt();
-        const double start = value.value("rangeStart").toDouble();
-        const double spacing = value.value("gateSpacing").toDouble();
-        const auto edgeValue = value.value("rangeEdges");
-        edgeBuffer_ = edgeValue.value<StaticRangeEdges>().values;
-        const std::span<const double> edges(edgeBuffer_);
         const int low = value.value("minimum").toInt(), high = value.value("maximum").toInt();
-        if (rows < 1 || high <= low)
+        if (high <= low || !configureDistanceRange(value))
             qFatal("Invalid wind profile configuration.");
-        if (edgeValue.isValid())
-        {
-            if (edges.size() != static_cast<std::size_t>(rows))
-                qFatal("Invalid non-uniform wind profile configuration.");
-        }
-        else if (!value.value("rangeStart").isValid() || !std::isfinite(start) || !std::isfinite(spacing) || spacing <= 0)
-            qFatal("Invalid uniform wind profile configuration.");
-        rowCount_ = rows;
-        edges_ = edgeBuffer_;
-        rangeStart_ = start;
-        distPerBin_ = spacing;
         valLo_ = low;
         valHi_ = high;
         initializeInteraction(true, value.value("rightAxis").toBool());
         series_[0].name = value.value("name").toString();
         series_[0].color = value.value("color").value<QColor>();
         xAxis_.title = value.value("title").toString();
-        auto &points = series_[0].points;
-        points.resize(rows);
-        for (int k = 0; k < rows; ++k)
-            points[k] = QPointF(0, edges_.empty() ? k + 0.5 : edges_[k]);
         xAxis_.lo = low;
         xAxis_.hi = high;
-        const auto [first, last] = boundsY(0, 0);
-        yAxis_.lo = first;
-        yAxis_.hi = last;
+    }
+
+    Q_INVOKABLE bool setDistanceRange(const QVariantMap &range)
+    {
+        if (!configureDistanceRange(range)) return false;
+        clearHover();
+        dataChanged();
+        return true;
     }
 
     template<class Range>
     void setRadialWind(const std::shared_ptr<const Array1D<Range>> &frame)
-    { if (frame) setValues<Range>({frame->begin(), frame->size()}); }
+    { if (frame) setValues(frame); }
     template<class Range>
     void setCNR(const std::shared_ptr<const Array1D<Range>> &frame)
-    { if (frame) setValues<Range>({frame->begin(), frame->size()}); }
+    { if (frame) setValues(frame); }
 private:
-    // 只有绘制时转为借用数值；配置由 QML 创建，仍须核对其与业务规格一致。
+    bool configureDistanceRange(const QVariantMap &value)
+    {
+        const int rows = value.value("rows").toInt();
+        const double start = value.value("rangeStart").toDouble();
+        const double spacing = value.value("gateSpacing").toDouble();
+        const auto edgeValue = value.value("rangeEdges");
+        auto edges = edgeValue.value<StaticRangeEdges>().values;
+        if (rows < 1 || (values_ && rows > valueCount_)) return false;
+        if (edgeValue.isValid()) {
+            if (edges.size() != static_cast<std::size_t>(rows)) return false;
+        } else if (!value.value("rangeStart").isValid() || !std::isfinite(start) || !std::isfinite(spacing) || spacing <= 0)
+            return false;
+        rowCount_ = rows;
+        edges_ = std::move(edges);
+        rangeStart_ = start;
+        distPerBin_ = spacing;
+        refreshPoints();
+        const auto [first, last] = boundsY(0, 0);
+        yAxis_.lo = first;
+        yAxis_.hi = last;
+        return true;
+    }
+
+    // 保活全帧的值，扩大可见范围时可直接重画被遮蔽的门。
     template<class Range>
-    void setValues(std::span<const double> data)
+    void setValues(const std::shared_ptr<const Array1D<Range>> &frame)
     {
         constexpr int rangeCount = static_cast<int>(Range::count);
         if (rowCount_ < 0 || rowCount_ > rangeCount) return;
         const auto mask = static_cast<std::size_t>(rangeCount - rowCount_); // 遮蔽是绘图配置：图上第 0 门对应模型第 mask 门
-        const std::span<const double> visible = data.subspan(mask);
-        if (visible.size() != static_cast<std::size_t>(rowCount_)) return;
         if constexpr (LinearMappingLike<Range>)
         {
             if (!edges_.empty() || rangeStart_ != (mask == 0 ? Range::start : 0.0)
@@ -148,15 +153,25 @@ private:
                 | std::views::transform([origin](double coordinate) { return coordinate - origin; });
             if (!std::ranges::equal(edges_, expected)) return;
         }
+        values_ = std::shared_ptr<const double[]>(frame, std::addressof((*frame)[0]));
+        valueCount_ = rangeCount;
+        refreshPoints();
+        dataChanged();
+    }
+
+    void refreshPoints()
+    {
+        const auto *visible = values_ ? values_.get() + (valueCount_ - rowCount_) : nullptr;
         QList<QPointF> &points = series_[0].points;
+        points.resize(rowCount_);
         breaks_.clear();
         for (int k = 0; k < rowCount_; ++k)
         {
-            points[k].setX(visible[k]);
-            if (!std::isfinite(visible[k]) && (k == 0 || std::isfinite(visible[k - 1])))
+            const double value = visible ? visible[k] : 0.0;
+            points[k] = QPointF(value, edges_.empty() ? k + 0.5 : edges_[k]);
+            if (!std::isfinite(value) && (k == 0 || std::isfinite(points[k - 1].x())))
                 breaks_.append(k);
         }
-        dataChanged(); // 只换了值；两轴的界不随这一帧数据动
     }
 
 protected:
@@ -234,8 +249,9 @@ private:
     QList<Series> series_;
     QList<int> breaks_; // 每次推送建立缺测段起点索引，抽稀不能跨过缺测段连线。
     int rowCount_ = 1;
-    std::span<const double> edges_;
-    std::vector<double> edgeBuffer_; // 遮蔽后轴坐标的存储（edges_ 借用）
+    std::vector<double> edges_;
+    std::shared_ptr<const double[]> values_;
+    int valueCount_ = 0;
     double rangeStart_ = 0;
     double distPerBin_ = 1;
     int valLo_ = 0; // 值轴量程（型号宪法给的），界恒等于它

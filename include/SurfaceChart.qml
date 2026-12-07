@@ -16,6 +16,7 @@ Item {
     required property real columnStart
     required property real columnStep
     required property real maxPower
+    property int spectrumSource: -1
     readonly property var plotConfiguration: ({rows: rows, columns: columns, rowStart: rowStart,
         rowStep: rowStep, columnStart: columnStart, columnStep: columnStep, rowEdges: rowEdges})
     readonly property real valLo: state.low
@@ -37,8 +38,7 @@ Item {
     function updateSpectrum(values) {
         state.raw = values
         state.received += 1
-        state.dirty = true
-        presentLatest()
+        redraw()
     }
     function setRange(low, high) {
         if (!Number.isFinite(low) || !Number.isFinite(high)
@@ -48,21 +48,33 @@ Item {
             return true
         state.low = low
         state.high = high
+        redraw()
+        return true
+    }
+    function setDistanceRange(specification) {
+        if (!plot.setDistanceRange(specification))
+            return false
+        redraw()
+        return true
+    }
+    function redraw() {
         state.dirty = true
         presentLatest()
-        return true
     }
     function presentLatest() {
         if (!state.ready || !presenting || !state.dirty)
             return
         if (state.raw === undefined)
             root.plot.setEmptyData(state.low, state.high)
+        else if (spectrumSource >= 0)
+            root.plot.setData(state.raw, state.low, state.high, spectrumSource)
         else
             root.plot.setData(state.raw, state.low, state.high)
         state.dirty = false
     }
     // 相机只使用现有显示数据；鼠标旋转、滚轮缩放也都由 SurfaceItem 处理。
     function resetCamera() { root.plot.resetCamera() }
+    onSpectrumSourceChanged: redraw()
     onPresentingChanged: presentLatest()
     Component.onCompleted: {
         plot.parent = root
