@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <ranges>
 #include <QColor>
 #include <QList>
 #include <QPainter>
@@ -21,7 +22,7 @@
 //   QuickChartItem —— 画布与导航：轴 / 网格 / 边框 / 悬停线 / 缩放 / 拖动 / 文字层。
 //                      **不知道自己画的是什么**，只向子类开口：drawMarks（吐顶点）、
 //                      paintMarkLabels（吐字）、hoverProbe、bounds* / fullSpan* / ticks*。
-//   SeriesChart    —— 折线族：读取子类点列或分数组剖面、画折线和图例。
+//   SeriesChart    —— 折线族：读取子类点列或按下标取点，画折线和图例。
 //   WindBarbChart  —— 自绘族：读取整帧环形历史、画风羽。与本类**平级**，互不认识。
 // 折线是本族的图元，不是底座的内置设施——底座不认识「折线」，风羽图也用不上它。
 //
@@ -78,7 +79,16 @@ protected:
         return static_cast<int>(series_.size());
     }
 
-    // 点列和分数组剖面共用几何生成；PointAt 只在选中的下标处读取值，不生成 QPointF 缓存。
+    // 已保证横坐标单调的数据源可直接按下标取点，复用抽稀和绘制。
+    template <class PointAt>
+    void drawMonotonePolyline(QSGNode *clip, int index, const QRectF &r, const QColor &color,
+                              int count, PointAt pointAt)
+    {
+        thinTimePoints(count, r, pick_, pointAt, true);
+        drawPolyline(clip, index, r, color, pick_, pointAt);
+    }
+
+    // 只为选中的点生成几何，不保存额外点列。
     template <class Indices, class PointAt>
     void drawPolyline(QSGNode *clip, int index, const QRectF &r, const QColor &color,
                       const Indices &indices, PointAt pointAt)
@@ -123,32 +133,39 @@ protected:
     // 默认时间序列先验一遍，不单调就原样全画。剖面图重写本函数，沿均匀斜距 Y 直接选点。
     virtual void thin(const QList<QPointF> &pts, const QRectF &r, QList<int> &out) const
     {
-        constexpr int kPerBin = 2; // 首 / 末（图元要连成线）
-        const double plotPx = r.width();
-        const double span = xAxis_.hi - xAxis_.lo;
-        const bool tooSparse = !(plotPx > 0.0) || !(span > 0.0) || pts.size() <= kPerBin * static_cast<int>(plotPx);
         bool monotone = true;
         for (int i = 1; monotone && i < pts.size(); ++i)
             monotone = !(pts[i].x() < pts[i - 1].x());
+        thinTimePoints(static_cast<int>(pts.size()), r, out, [&](int i) { return pts[i]; }, monotone);
+    }
+
+private:
+    template <class PointAt>
+    void thinTimePoints(int count, const QRectF &r, QList<int> &out, PointAt pointAt, bool monotone) const
+    {
+        constexpr int kPerBin = 2; // 首 / 末（图元要连成线）
+        const double plotPx = r.width();
+        const double span = xAxis_.hi - xAxis_.lo;
+        const bool tooSparse = !(plotPx > 0.0) || !(span > 0.0) || count <= kPerBin * static_cast<int>(plotPx);
 
         if (tooSparse || !monotone) // 全量：填 0…n-1，调用方只走一条路
         {
-            out.resize(pts.size());
-            for (int i = 0; i < pts.size(); ++i)
+            out.resize(count);
+            for (int i = 0; i < count; ++i)
                 out[i] = i;
             return;
         }
         const double binWidth = binX(span);
         // 位置交 NaN = 断点：折线在此断开。NaN 可能长在 **y** 上（角度图的世界角反解够不着），
         // 而分桶只看 x，所以这里把"y 无效"翻译成"位置无效"交给它。
-        const auto positions = std::views::iota(0, static_cast<int>(pts.size()))
+        const auto positions = std::views::iota(0, count)
             | std::views::transform([&](int i) {
-                return usable(pts[i]) ? pts[i].x() : std::numeric_limits<double>::quiet_NaN();
+                const auto point = pointAt(i);
+                return usable(point) ? point.x() : std::numeric_limits<double>::quiet_NaN();
             });
         ChartThinning::thinIrregular(positions, xAxis_.lo, xAxis_.hi, binWidth, kPerBin, out);
     }
 
-private:
     QList<int> pick_; // [主] 抽稀的落点：**下标**，不是点。每条曲线画完即复用
 
 protected:

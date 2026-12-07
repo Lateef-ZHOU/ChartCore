@@ -8,13 +8,19 @@
 
 时间轴整理已通过 Windows MSVC Release 构建、公开头独立编译和 CTest 4/4。QML 类型声明仅有源码行号变化，`qmllint` 的三条提示与 3.2.1 基线一致。
 
+## 2026-12-07：角度图历史（用户定）
+
+角度图的 `WallClockHistory` 每条样本保存原始 `RxTime` 和四个角度。绘图按下标取点，悬停直接读同一条样本。重复和倒退的时刻由历史拒收，满环时整条淘汰最旧样本。仿真仍通过 `worldHistory()` 读取按原窗口规则生成的只读快照。
+
+Windows MSVC Release 构建、公开头独立编译和 CTest 4/4 通过。临时绘制探针核对了历史覆盖后的四条折线、缺测断点和悬停读数。`qmllint` 的三条提示与基线一致。
+
 ## 通用映射与二维网格的归属
 
 绘图直接使用 Algorithm 的 `AxisMapping.h`、`Array1D.h` 和 `Grid2D.h`。`DataArrays.h` 提供带墙钟时间的风廓线帧。
 
 ## 2026-11-26：风廓线帧（用户定）
 
-`TimedArray1D<Range>` 直接公开继承定长风矢量数组和 `std::chrono::system_clock::time_point`。数组长度由距离映射确定，每层为 `std::optional<LinAlg::ColumnVector<3>>`。构建时按层填写，缺测用 `std::nullopt`，静风用零向量。风羽图入环时将测量时刻和原帧的只读共享指针组成 `WallClockElement`，高度按各帧的距离映射乘以缩放系数计算。角度图的时间环同样使用 `WallClockElement`，载荷为空，四个角值存于下标对齐的曲线中。
+`TimedArray1D<Range>` 直接公开继承定长风矢量数组和 `std::chrono::system_clock::time_point`。数组长度由距离映射确定，每层为 `std::optional<LinAlg::ColumnVector<3>>`。构建时按层填写，缺测用 `std::nullopt`，静风用零向量。风羽图入环时将测量时刻和原帧的只读共享指针组成 `WallClockElement`，高度按各帧的距离映射乘以缩放系数计算。
 
 ## 2026-11-25：共享一维数组的只读存储
 

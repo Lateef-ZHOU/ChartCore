@@ -7,10 +7,9 @@
 
 #include <algorithm>
 #include <array>
-#include <limits>
+#include <chrono>
 #include <cmath>
 #include <utility>
-#include <variant>
 #include <QDateTime>
 #include <QObject>
 #include <QQuickItem>
@@ -27,11 +26,11 @@
 // AngleChartItem.h —— 云台角度图（横轴时间 / 纵轴角度）
 //
 // 四条曲线共用一组时间戳：云台系水平（pan）、俯仰（tilt），世界系方位（azimuth）、高度（elevation）。
-// 四条同进同删，下标始终对齐。世界角缺席（反解够不着）传 NaN，曲线在该处断开。
+// 时刻和四个角保存在同一条样本里。世界角缺席（反解够不着）传 NaN，曲线在该处断开。
 //
 // · 纵轴固定 0～360°；横轴使用保留样本的首末时刻。没有控件条。
 // · 投喂：append(到料时刻, 四个角)，来一点收一点，**本图不限频**（铭辰的回显是 100 Hz，原样进来）。
-//   画的那头靠 SeriesChart 每帧抽稀；存的那头是**定长环**（kMaxPoints），驻留量是常数。
+//   SeriesChart 按下标读取定长环中的样本并抽稀。
 // · 悬停：吸附到最近的采样点，竖线 + 读数框同时显示该时刻的四个值。
 // · QML 直接创建绘制器、接入采样；本类独持曲线历史与手势状态。
 // ============================================================
@@ -52,15 +51,6 @@ public:
     explicit AngleChartItem(const QVariantMap &configuration, QQuickItem *parent = nullptr)
         : SeriesChart(parent)
     {
-        static const std::array<std::pair<QString, QColor>, kCurveCount> kStyles{{
-            {QStringLiteral("转台水平"), QColor(30, 144, 255)},
-            {QStringLiteral("转台俯仰"), QColor(255, 100, 50)},
-            {QStringLiteral("世界方位"), QColor(46, 160, 67)},
-            {QStringLiteral("世界高度"), QColor(148, 103, 189)},
-        }};
-        for (const auto &[name, color] : kStyles)
-            series_.append(Series{name, color, {}});
-
         xAxis_.title = QStringLiteral("时间");
         yAxis_.title = QStringLiteral("角度 (°)");
         yAxis_.lo = kAngleLo;
@@ -71,7 +61,7 @@ public:
     }
     QVariantMap configuration() const
     {
-        return {{"capacity", kMaxPoints}, {"intervalSeconds", timeAxis_.intervalSeconds()}};
+        return {{"capacity", capacity_}, {"intervalSeconds", timeAxis_.intervalSeconds()}};
     }
     void setConfiguration(const QVariantMap &value)
     {
@@ -85,51 +75,46 @@ public:
     // [主] 写入一个采样（°）；横轴使用 double 秒属于本绘图器的内部表示。
     Q_INVOKABLE void append(const RxTime at, const double pan, const double tilt, const double azimuth, const double elevation)
     {
-        // 时间未入环时四条曲线也不追加，保持逐项对应和原始时间精度。
-        if (!times_->append(TimeSample{at}))
-            return;
-        const double tSec = std::chrono::duration<double>(at.time_since_epoch()).count();
-        const std::array<double, kCurveCount> values{pan, tilt, azimuth, elevation};
-        for (int i = 0; i < kCurveCount; ++i)
-            series_[i].points.append(QPointF(tSec, values[i]));
-        // **按点数裁，不按时间裁**（用户定）：定长环，满则挤掉最旧的。
-        //   · 驻留量是常数，与回显速率无关；
-        //   · 不拿墙钟当裁刀——tSec 源自 RxTime（system_clock），按时间裁的话墙钟向前跳一下，
-        //     整扇窗的点会被一轮删光。
-        // 重复和倒退的时间由时间环拒绝。
-        // 四条同进同删，删几个只按第一条算一次（Qt 6 的 QList 从头删是 O(1)）。
-        if (const int over = static_cast<int>(series_[0].points.size()) - kMaxPoints; over > 0) {
-            for (int i = 0; i < kCurveCount; ++i)
-                series_[i].points.remove(0, over);
-        }
-        dataChanged();
+        if (history_->append({at, {pan, tilt, azimuth, elevation}}))
+            dataChanged();
     }
 
     // [主] 复制与历史相交的世界指向窗口；有 begin 前值则保留，end 之后的回报不参与。
     // 无交集/反向窗口/无效姿态返回空；完整覆盖由采样业务判断，相同指向合并。
     Q_INVOKABLE [[nodiscard]] WorldPoseHistoryPtr worldHistory(const RxTime begin, const RxTime end) const
     {
-        const auto window = times_->extract(begin, end);
         auto result = std::make_shared<WorldPoseHistory>();
-        for (auto it = window.begin(); it != window.end(); ++it) {
-            const auto index = it - times_->begin();
-            const double azimuth = series_[2].points[index].y();
-            const double elevation = series_[3].points[index].y();
+        for (const auto &sample : history_->extract(begin, end)) {
+            const double azimuth = sample[2];
+            const double elevation = sample[3];
             if (!std::isfinite(azimuth) || !std::isfinite(elevation)) return {};
             if (!result->empty() && result->back().second.azimuth() == azimuth
                 && result->back().second.elevation() == elevation) continue;
-            result->emplace_back(*it, WorldModel(azimuth, elevation));
+            result->emplace_back(sample, WorldModel(azimuth, elevation));
         }
         return result->empty() ? nullptr : result;
     }
 
 protected:
+    int drawMarks(QSGNode *clip, const int firstIndex, const QRectF &r) override
+    {
+        const auto &styles = series();
+        const auto first = history_->begin();
+        const auto count = static_cast<int>(history_->size());
+        for (int curve = 0; curve < kCurveCount; ++curve)
+            drawMonotonePolyline(clip, firstIndex + curve, r, styles[curve].color, count,
+                [first, curve](int index) {
+                    const auto &sample = first[index];
+                    return QPointF(plotSeconds(sample), sample[curve]);
+                });
+        return kCurveCount;
+    }
+
     [[nodiscard]] TimeAxis::SampleRange sampleTimeRange() const
     {
-        if (times_->empty())
+        if (history_->empty())
             return std::nullopt;
-        return std::pair{std::chrono::duration<double>(times_->at(0).time_since_epoch()).count(),
-                         std::chrono::duration<double>(times_->back().time_since_epoch()).count()};
+        return std::pair{plotSeconds(history_->at(0)), plotSeconds(history_->back())};
     }
 
     [[nodiscard]] std::pair<double, double> boundsX(double, double) const override
@@ -160,55 +145,64 @@ protected:
     // 吸附到最近的采样点，给出该时刻的四个值
     [[nodiscard]] std::optional<AxisText> hoverProbe(const double dataX) const override
     {
-        const QList<QPointF> &keys = series_[0].points;
-        if (keys.isEmpty())
+        if (history_->empty())
             return std::nullopt;
-        auto it = std::lower_bound(keys.cbegin(), keys.cend(), dataX,
-                                   [](const QPointF &p, const double v) { return p.x() < v; });
-        if (it == keys.cend())
+        const auto first = history_->begin(), last = history_->end();
+        auto it = std::lower_bound(first, last, dataX,
+            [](const AngleSample &sample, double seconds) { return plotSeconds(sample) < seconds; });
+        if (it == last)
             --it;
-        else if (it != keys.cbegin() && dataX - (it - 1)->x() < it->x() - dataX)
+        else if (it != first && dataX - plotSeconds(*(it - 1)) < plotSeconds(*it) - dataX)
             --it;
-        const int index = static_cast<int>(it - keys.cbegin());
-        const double key = it->x();
+        const auto &sample = *it;
+        const double key = plotSeconds(sample);
 
         QString text = QDateTime::fromMSecsSinceEpoch(qRound64(key * 1000.0)).toString(QStringLiteral("HH:mm:ss.zzz"));
-        for (const auto &s : series_)
+        const auto &styles = series();
+        for (int curve = 0; curve < kCurveCount; ++curve)
         {
-            const double v = s.points[index].y(); // 四条同进同删，下标对齐
+            const double v = sample[curve];
             text += QStringLiteral("\n%1  %2").arg(
-                s.name, std::isnan(v) ? QStringLiteral("—") : QString::number(v, 'f', 2) + QStringLiteral("°"));
+                styles[curve].name, std::isnan(v) ? QStringLiteral("—") : QString::number(v, 'f', 2) + QStringLiteral("°"));
         }
         return AxisText{key, text};
     }
 
 private:
-    using TimeSample = WallClockElement<std::monostate>;
-    using TimeHistory = WallClockHistory<TimeSample>;
     static constexpr int kCurveCount = 4;
-    // 环长按 1.1 × 历史时长 ÷ 回显间隔计算；显示窗与历史保留时长分开，由官邸一次交入。
-    // 缺省历史时长等于显示窗；生产云台保留一小时，覆盖虚拟卡最长累积。
+    using AngleSample = WallClockElement<std::array<double, kCurveCount>>;
+    using AngleHistory = WallClockHistory<AngleSample>;
+
+    [[nodiscard]] static double plotSeconds(RxTime at)
+    { return std::chrono::duration<double>(at.time_since_epoch()).count(); }
+
     void configure(const QVariantMap &value)
     {
         const double interval = value.value("intervalSeconds").toDouble();
         const int capacity = value.value("capacity").toInt();
         if (!std::isfinite(interval) || interval <= 0 || capacity < 1)
             qFatal("Invalid angle chart configuration.");
-        kMaxPoints = capacity;
-        auto resized = std::make_unique<TimeHistory>(static_cast<std::size_t>(kMaxPoints));
-        for (const auto &sample : *times_) resized->append(sample);
-        times_ = std::move(resized);
-        // 创建期再次配置时也保留已有点，并维持时间环与曲线的下标对应。
-        for (auto &curve : series_)
-            if (const auto over = curve.points.size() - kMaxPoints; over > 0) curve.points.remove(0, over);
+        // 创建期再次配置时保留容量允许的最近样本。
+        auto resized = std::make_unique<AngleHistory>(static_cast<std::size_t>(capacity));
+        for (const auto &sample : *history_) resized->append(sample);
+        history_ = std::move(resized);
+        capacity_ = capacity;
         timeAxis_.initialize(xAxis_, interval, sampleTimeRange());
     }
-    const QList<Series> &series() const override { return series_; }
+    const QList<Series> &series() const override
+    {
+        static const QList<Series> styles{
+            {QStringLiteral("转台水平"), QColor(30, 144, 255), {}},
+            {QStringLiteral("转台俯仰"), QColor(255, 100, 50), {}},
+            {QStringLiteral("世界方位"), QColor(46, 160, 67), {}},
+            {QStringLiteral("世界高度"), QColor(148, 103, 189), {}},
+        };
+        return styles;
+    }
+
     TimeAxis timeAxis_;
-    QList<Series> series_;
-    std::unique_ptr<TimeHistory> times_ =
-        std::make_unique<TimeHistory>(1); // 与四条曲线同进同删；角度直接读曲线。
-    int kMaxPoints = 0;
+    std::unique_ptr<AngleHistory> history_ = std::make_unique<AngleHistory>(1);
+    int capacity_ = 0;
 
     static constexpr double kAngleLo = 0.0;
     static constexpr double kAngleHi = 360.0;
