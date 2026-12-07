@@ -12,6 +12,8 @@
 #include <cstddef>
 #include <limits>
 #include <memory>
+#include <optional>
+#include <vector>
 #include "AngleChartItem.h"
 #include <QtQml/QQmlExtensionPlugin>
 Q_IMPORT_QML_PLUGIN(LidarUIPlugin)
@@ -105,15 +107,17 @@ Item {
             || automatic->heights.front() != 0.0f || automatic->heights[2] != 1.0f
             || automatic->heights.back() != 0.5f) return 22;
     }
+    const std::vector originalEdges{0.0, 15.0, 40.0};
+    std::optional<PreparedSurface> retainedSurface;
     {
         using MaskedGrid = TestGrid<MonotonicTableMapping<SurfaceRowCoordinates<65>>>;
         using MismatchedGrid = TestGrid<MonotonicTableMapping<SurfaceRowCoordinates<66>>>;
         TestSurface masked;
         masked.classBegin();
-        masked.setConfiguration({{"rows", 3}, {"columns", 3}, {"rowStart", 0.0},
+        QVariantMap configuration{{"rows", 3}, {"columns", 3}, {"rowStart", 0.0},
             {"columnStart", TestFrequency::start}, {"columnStep", TestFrequency::step},
-            {"rowEdges", QVariant::fromValue(StaticRangeEdges{{0.0, 15.0, 40.0}})}});
-        masked.componentComplete();
+            {"rowEdges", QVariant::fromValue(StaticRangeEdges{originalEdges})}};
+        masked.setConfiguration(configuration);
 
         auto spectrum = std::make_shared<MaskedGrid>();
         auto next = spectrum->begin();
@@ -121,6 +125,9 @@ Item {
             next = std::fill_n(next, TestFrequency::count, value);
         const QVector<float> expected{0.25f, 0.25f, 0.25f, 0.5f, 0.5f, 0.5f, 0.75f, 0.75f, 0.75f};
         if (!masked.setSpectrum<MaskedGrid>(spectrum, 0, 100) || masked.surface().heights != expected) return 18;
+        retainedSurface.emplace(masked.surface());
+        if (!masked.setSpectrum<MaskedGrid>(spectrum, 0, 100)
+            || masked.surface().axes != retainedSurface->axes) return 24;
 
         const auto maskedRevision = masked.surface().revision;
         auto mismatch = std::make_shared<MismatchedGrid>();
@@ -135,7 +142,15 @@ Item {
             if (masked.setSpectrum<MaskedGrid>(invalid, 0, 100) || masked.surface().revision != maskedRevision
                 || masked.surface().heights != expected) return 23;
         }
+
+        configuration.insert("rowEdges", QVariant::fromValue(StaticRangeEdges{{0.0, 15.0, 41.0}}));
+        masked.setConfiguration(configuration);
+        masked.componentComplete();
+        if (!masked.setSpectrum<MismatchedGrid>(mismatch, 0, 100)
+            || masked.surface().axes == retainedSurface->axes || masked.surface().axes->rowPosition(2) != 41.0
+            || retainedSurface->axes->rowEdges != originalEdges) return 25;
     }
+    if (retainedSurface->axes->rowEdges != originalEdges) return 26;
     auto frame = std::make_shared<TestSurfaceGrid>();
     std::fill(frame->begin(), frame->end(), 7.0);
     const double *address = &(*frame)[0];

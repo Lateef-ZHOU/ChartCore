@@ -13,7 +13,7 @@
 #include <cstddef>
 #include <functional>
 #include <memory>
-#include <span>
+#include <vector>
 
 // 行为距离门、列为频点；具体规格由实例的控制器传入。
 // 行列数与两条物理轴共同构成创建期配置，只描述网格，不承载谱数据。
@@ -25,7 +25,7 @@ struct SurfaceGrid
     double rowStep = 0.0;
     double columnStart = 0.0;
     double columnStep = 0.0;
-    std::span<const double> rowEdges{};
+    std::vector<double> rowEdges{}; // 非均匀行坐标随网格快照一起保活。
 
     int pointCount() const { return rows * columns; }
     [[nodiscard]] double rowPosition(const std::size_t row) const { return rowEdges.empty() ? rowStart + static_cast<double>(row) * rowStep : rowEdges[row]; }
@@ -48,7 +48,7 @@ struct SurfaceGrid
         return rows > 0 && columns > 0 && validRows
                && std::isfinite(columnStart) && std::isfinite(columnStep) && columnStep > 0.0;
     }
-    // 同一网格：行列数与两条轴的起点、步长都相同，不比较谱数据（本类型不承载元素）。
+    // 网格缓存比对行列数、两轴参数和非均匀坐标表的身份。
     [[nodiscard]] bool sameAxes(const SurfaceGrid &other) const
     {
         return rows == other.rows && columns == other.columns && rowEdges.data() == other.rowEdges.data() && rowEdges.size() == other.rowEdges.size()
@@ -74,7 +74,7 @@ struct PreparedSurface
 // 曲面、坐标盒、相机与网格共用的世界尺寸；数据点数不决定显示长宽比。
 inline const QVector3D kSurfaceSize(2.0f, 2.0f, 1.4f);
 
-inline QVector2D surfaceMeshStep(SurfaceGrid grid, const QVector3D &displaySize)
+inline QVector2D surfaceMeshStep(const SurfaceGrid &grid, const QVector3D &displaySize)
 {
     // 只规定显示密度：较长的水平边约十格。按每个采样间隔的世界长度换算，
     // 取最近整数且不小于一，网线按物理坐标等距划分；不随视角或缩放跳档。

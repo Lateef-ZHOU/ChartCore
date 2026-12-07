@@ -69,7 +69,7 @@ protected:
             indices_.reset();
             rhi_ = rhi();
             uploaded_ = 0;
-            grid_ = {0, 0};
+            meshAxes_.reset();
             stats_->backend = static_cast<int>(rhi_->backend());
             stats_->timestampsSupported = rhi_->isFeatureSupported(QRhi::Timestamps);
 
@@ -133,27 +133,28 @@ protected:
         if (measuring && stats_->timestampsSupported.load())
             timing.delayedWindowGpuMs = commands->lastCompletedGpuTime() * 1000.0;
         auto *updates = rhi_->nextResourceUpdateBatch();
-        const bool hasSurface = !surface_.heights.isEmpty() && surface_.heights.size() == surface_.axes->pointCount();
-        if (hasSurface && grid_ != *surface_.axes) {
-            grid_ = *surface_.axes;
-            indexCount_ = (grid_.rows - 1) * (grid_.columns - 1) * 6;
-            heights_.reset(rhi_->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::VertexBuffer, grid_.pointCount() * sizeof(float)));
-            positions_.reset(rhi_->newBuffer(QRhiBuffer::Immutable, QRhiBuffer::VertexBuffer, grid_.pointCount() * 2 * sizeof(float)));
+        const auto &axes = *surface_.axes;
+        const bool hasSurface = !surface_.heights.isEmpty() && surface_.heights.size() == axes.pointCount();
+        if (hasSurface && (!meshAxes_ || *meshAxes_ != axes)) {
+            meshAxes_ = surface_.axes;
+            indexCount_ = (axes.rows - 1) * (axes.columns - 1) * 6;
+            heights_.reset(rhi_->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::VertexBuffer, axes.pointCount() * sizeof(float)));
+            positions_.reset(rhi_->newBuffer(QRhiBuffer::Immutable, QRhiBuffer::VertexBuffer, axes.pointCount() * 2 * sizeof(float)));
             indices_.reset(rhi_->newBuffer(QRhiBuffer::Immutable, QRhiBuffer::IndexBuffer, indexCount_ * sizeof(quint32)));
             if (!heights_->create() || !positions_->create() || !indices_->create())
                 qFatal("Surface grid buffer creation failed");
             QVector<float> xy;
             QVector<quint32> indices;
-            xy.reserve(grid_.pointCount() * 2);
+            xy.reserve(axes.pointCount() * 2);
             indices.reserve(indexCount_);
-            for (int row = 0; row < grid_.rows; ++row) {
-                const float y = static_cast<float>(2 * grid_.rowFraction(row) - 1);
-                for (int col = 0; col < grid_.columns; ++col) {
-                    xy.append(2.0f * col / (grid_.columns - 1) - 1.0f);
+            for (int row = 0; row < axes.rows; ++row) {
+                const float y = static_cast<float>(2 * axes.rowFraction(row) - 1);
+                for (int col = 0; col < axes.columns; ++col) {
+                    xy.append(2.0f * col / (axes.columns - 1) - 1.0f);
                     xy.append(y);
-                    if (row + 1 < grid_.rows && col + 1 < grid_.columns) {
-                        const auto a = static_cast<quint32>(row * grid_.columns + col);
-                        const auto b = a + grid_.columns;
+                    if (row + 1 < axes.rows && col + 1 < axes.columns) {
+                        const auto a = static_cast<quint32>(row * axes.columns + col);
+                        const auto b = a + axes.columns;
                         indices.append({a, a + 1, b, a + 1, b + 1, b});
                     }
                 }
@@ -164,7 +165,7 @@ protected:
         }
         if (hasSurface && uploaded_ != surface_.revision) {
             const qint64 uploadStart = measuring ? surfaceNowNs() : 0;
-            const int bytes = grid_.pointCount() * sizeof(float);
+            const int bytes = axes.pointCount() * sizeof(float);
             updates->updateDynamicBuffer(heights_.get(), 0, bytes, surface_.heights.constData());
             timing.uploadEnqueueNs = measuring ? surfaceNowNs() - uploadStart : 0;
             uploaded_ = surface_.revision;
@@ -179,9 +180,11 @@ protected:
         uniforms[16] = kSurfaceSize.x();
         uniforms[17] = kSurfaceSize.y();
         uniforms[18] = kSurfaceSize.z();
-        const auto step = surfaceMeshStep(grid_, kSurfaceSize);
-        uniforms[20] = (grid_.columns - 1) / step.x();
-        uniforms[21] = (grid_.rows - 1) / step.y();
+        if (hasSurface) {
+            const auto step = surfaceMeshStep(axes, kSurfaceSize);
+            uniforms[20] = (axes.columns - 1) / step.x();
+            uniforms[21] = (axes.rows - 1) / step.y();
+        }
         // 导数来自高分辨率目标，换回最终物理像素后再决定线宽和过密淡出。
         // 使用实际附件尺寸，包含 Qt 的最小纹理尺寸与像素取整。
         uniforms[22] = static_cast<float>(size.width() / outputSize_.width());
@@ -211,7 +214,7 @@ protected:
     }
 
 private:
-    SurfaceGrid grid_{0, 0};
+    std::shared_ptr<const SurfaceGrid> meshAxes_;
     int indexCount_ = 0;
     qint64 syncNs_ = 0;
     const std::shared_ptr<SurfaceRenderStats> stats_;
@@ -254,7 +257,7 @@ public:
     {
         QVariantMap result{{"rows", axes_->rows}, {"columns", axes_->columns}, {"rowStart", axes_->rowStart}, {"rowStep", axes_->rowStep},
                            {"columnStart", axes_->columnStart}, {"columnStep", axes_->columnStep}};
-        if (!axes_->rowEdges.empty()) result.insert("rowEdges", QVariant::fromValue(StaticRangeEdges{std::vector<double>(axes_->rowEdges.begin(), axes_->rowEdges.end())}));
+        if (!axes_->rowEdges.empty()) result.insert("rowEdges", QVariant::fromValue(StaticRangeEdges{axes_->rowEdges}));
         return result;
     }
     void setConfiguration(const QVariantMap &value)
@@ -266,15 +269,14 @@ public:
         }
         // 创建时固定坐标轴，收到谱时核对其规格与配置一致。
         const auto rowEdges = value.value("rowEdges");
-        rowEdgeBuffer_ = rowEdges.value<StaticRangeEdges>().values;
-        const std::span<const double> edges(rowEdgeBuffer_);
         auto axes = std::make_shared<const SurfaceGrid>(
             value.value("rows").toInt(), value.value("columns").toInt(),
             value.value("rowStart").toDouble(), value.value("rowStep").toDouble(),
-            value.value("columnStart").toDouble(), value.value("columnStep").toDouble(), edges);
+            value.value("columnStart").toDouble(), value.value("columnStep").toDouble(),
+            rowEdges.value<StaticRangeEdges>().values);
         if (axes->rows < 2 || axes->columns < 2 || qint64(axes->rows) * axes->columns > std::numeric_limits<int>::max() / 6
             || !value.value("rowStart").isValid() || !value.value("columnStart").isValid() || !axes->hasValidAxes()
-            || (rowEdges.isValid() && edges.empty()))
+            || (rowEdges.isValid() && axes->rowEdges.empty()))
             qFatal("Invalid surface grid.");
         axes_ = std::move(axes);
     }
@@ -389,7 +391,6 @@ private:
         update();
     }
     std::shared_ptr<const SurfaceGrid> axes_ = std::make_shared<const SurfaceGrid>(); // 配置给出的初始网格（不带元素）
-    std::vector<double> rowEdgeBuffer_; // 遮蔽后轴坐标的存储（SurfaceGrid 借用）
     SurfaceAxesItem *const axisItem_;
     PreparedSurface surface_;
     SurfaceCamera camera_;
