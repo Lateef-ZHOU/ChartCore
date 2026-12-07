@@ -8,6 +8,14 @@
 
 时间轴整理已通过 Windows MSVC Release 构建、公开头独立编译和 CTest 4/4。QML 类型声明仅有源码行号变化，`qmllint` 的三条提示与 3.2.1 基线一致。
 
+## 2026-12-07：径向风热度图（用户定）
+
+`RadialWindHeatmapItem` 复用 `QuickChartItem` 的两轴映射和裁剪，以 `TimeAxis` 和 `WallClockHistory` 管理时间范围和帧历史。调用 `appendColumn(begin, end, frame)` 提交采集起止时刻与只读 `Array1D<Range>`，各列按实际时间区间铺色。采集区间按顺序接收，允许首尾相接和断档，重叠区间拒收。
+
+配置的 `gateEdges` 使用 `StaticRangeEdges`，依次给出所有可见门的真实斜距起点，再追加最后一门的终点。帧前部被遮蔽的门由可见门数确定。每格沿横纵两轴独立填满，边线和留缝均为零。颜色表示径向风速绝对值，缺测和时间断档保留背景。色标上限 `maximumSpeed` 默认 24 m/s，`capacity` 控制保留列数，`intervalSeconds` 给出空图时间跨度。Qt 调用入口和帧类型登记由具体通道提供。
+
+Windows MSVC Release 构建、公开头独立编译和 CTest 4/4 通过。合成用例检查不等门宽、不等时宽、相邻边界、缺测留白、正负同色和历史覆盖后的帧释放。
+
 ## 2026-12-07：角度图历史（用户定）
 
 角度图的 `WallClockHistory` 每条样本保存原始 `RxTime` 和四个角度。绘图按下标取点，悬停直接读同一条样本。重复和倒退的时刻由历史拒收，满环时整条淘汰最旧样本。仿真仍通过 `worldHistory()` 读取按原窗口规则生成的只读快照。

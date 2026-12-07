@@ -3,10 +3,10 @@
 #include <vector>
 #include "AxisMapping.h"
 
-// 转交型号的距离坐标，每个可见门对应一项。
+// 转交创建期的静态斜距坐标。rangeEdges 逐门对应，gateEdges 还包含最后一门的终点。
 struct StaticRangeEdges
 {
-    std::vector<double> values; // 遮蔽后的轴坐标（已归零），配置期构造一次
+    std::vector<double> values;
 };
 Q_DECLARE_METATYPE(StaticRangeEdges)
 

@@ -31,6 +31,7 @@
 #endif
 #include "Wind2DItem.h"
 #include "WindBarbItem.h"
+#include "RadialWindHeatmapItem.h"
 
 Q_IMPORT_QML_PLUGIN(LidarUIPlugin)
 Q_IMPORT_QML_PLUGIN(LidarChartsPlugin)
@@ -116,6 +117,14 @@ struct ProfileTableCoordinates final
     { return {10.0, 25.0, 40.0, static_cast<double>(Last)}; }
 };
 static_assert(ValueObject<ProfileTableCoordinates<65>>);
+
+class HeatmapProbe final : public RadialWindHeatmapItem
+{
+public:
+    explicit HeatmapProbe(const QVariantMap &config) : RadialWindHeatmapItem(config) {}
+    using RadialWindHeatmapItem::drawMarks;
+};
+static_assert(StationaryObject<HeatmapProbe>);
 using FixedFrame = TimedArray1D<FixedRange>;
 using FixedFramePtr = std::shared_ptr<const FixedFrame>;
 class FixedBarbProbe : public WindBarbItem<FixedFrame>
@@ -152,6 +161,69 @@ template<class Frame> auto filled(double value) {
     auto frame = std::make_shared<Frame>();
     std::fill(frame->begin(), frame->end(), value);
     return frame;
+}
+
+static void radialWindHeatmap()
+{
+    using Range = MonotonicTableMapping<ProfileTableCoordinates<65>>;
+    using Frame = Array1D<Range>;
+    HeatmapProbe chart({{"gateEdges", QVariant::fromValue(StaticRangeEdges{{25.0, 40.0, 65.0, 125.0}})},
+        {"capacity", 3}, {"intervalSeconds", 1.0}, {"maximumSpeed", 24.0}});
+    chart.setSize({800, 500});
+    const QRectF plot(0, 0, 600, 200);
+    QSGNode clip;
+    check(chart.drawMarks(&clip, 0, plot) == 1 && clip.childCount() == 1, "empty heatmap keeps one geometry node");
+    const auto *geometry = static_cast<const QSGGeometryNode *>(clip.firstChild())->geometry();
+    check(geometry->vertexCount() == 3 && geometry->vertexDataAsColoredPoint2D()[0].a == 0,
+        "empty heatmap draws only a transparent degenerate triangle");
+
+    const auto at = [](int time) { return RxTime{} + std::chrono::seconds(time); };
+    const auto makeFrame = [](double a, double b, double c) {
+        auto frame = filled<Frame>(99.0); // 被遮蔽的第一门不用。
+        (*frame)[1] = a;
+        (*frame)[2] = b;
+        (*frame)[3] = c;
+        return std::shared_ptr<const Frame>(std::move(frame));
+    };
+    const double missing = std::numeric_limits<double>::quiet_NaN();
+    auto first = makeFrame(-6.0, missing, 0.0);
+    const std::weak_ptr<const Frame> firstLifetime = first;
+    check(chart.appendColumn(at(0), at(1), first), "first acquisition interval accepted");
+    first.reset();
+    check(!firstLifetime.expired(), "heatmap shares the original wind frame");
+    const auto next = makeFrame(6.0, 12.0, 0.0);
+    check(chart.appendColumn(at(1), at(3), next), "adjacent variable-width interval accepted");
+    check(!chart.appendColumn(at(2), at(4), next), "overlapping acquisition rejected");
+    check(chart.appendColumn(at(5), at(6), makeFrame(2.0, std::numeric_limits<double>::infinity(), 1.0)),
+        "acquisition after a time gap accepted");
+    check(chart.xAxis().lo == 0.0 && chart.xAxis().hi == 6.0
+        && chart.yAxis().lo == 25.0 && chart.yAxis().hi == 125.0, "heatmap bounds cover the real cell edges");
+
+    check(chart.drawMarks(&clip, 0, plot) == 1 && geometry->vertexCount() == 42,
+        "only seven finite cells contribute geometry");
+    const auto *vertices = geometry->vertexDataAsColoredPoint2D();
+    const auto rect = [vertices](int cell) {
+        const auto *v = vertices + cell * 6;
+        return QRectF(QPointF(v[2].x, v[2].y), QPointF(v[1].x, v[1].y));
+    };
+    const auto color = [vertices](int cell) {
+        const auto &v = vertices[cell * 6];
+        return std::array{v.r, v.g, v.b, v.a};
+    };
+    check(rect(0) == QRectF(0, 170, 100, 30) && rect(1) == QRectF(0, 0, 100, 120),
+        "actual non-uniform slant-range cells fill their height and leave missing rows blank");
+    check(rect(2) == QRectF(100, 170, 200, 30) && rect(3) == QRectF(100, 120, 200, 50)
+        && rect(4) == QRectF(100, 0, 200, 120), "adjacent cells meet at the true time and range boundaries");
+    check(rect(5) == QRectF(500, 170, 100, 30) && rect(6) == QRectF(500, 0, 100, 120),
+        "the time gap stays blank and infinite samples are skipped");
+    check(color(0) == color(2) && color(0) != color(1) && color(1)[3] == 255,
+        "positive and negative speeds share a color and measured zero remains visible");
+
+    using WrongRange = MonotonicTableMapping<ProfileTableCoordinates<66>>;
+    check(!chart.appendColumn<WrongRange>(at(6), at(7), filled<Array1D<WrongRange>>(6.0)),
+        "a radial-wind frame on different gate coordinates is rejected");
+    check(chart.appendColumn(at(6), at(7), next) && firstLifetime.expired() && chart.xAxis().lo == 1.0,
+        "overwriting the oldest acquisition releases its frame and advances the time bounds");
 }
 class Source : public QObject
 {
@@ -247,6 +319,7 @@ int main(int argc, char **argv)
     QGuiApplication app(argc, argv);
     sharedArrayStorage();
     thinning();
+    radialWindHeatmap();
     const auto now = std::chrono::system_clock::now();
     const double nan = std::numeric_limits<double>::quiet_NaN();
     {

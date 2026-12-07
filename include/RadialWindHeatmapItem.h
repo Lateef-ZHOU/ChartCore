@@ -1,0 +1,262 @@
+#pragma once
+
+#include "Array1D.h"
+#include "ChartTicks.h"
+#include "ChartTypes.h"
+#include "DAQChartSpecification.h"
+#include "ObjectPolicy.h"
+#include "QuickChartItem.h"
+#include "TimeAxis.h"
+#include "WallClockHistory.h"
+#include <QLinearGradient>
+#include <QPainter>
+#include <QSGVertexColorMaterial>
+#include <QVariantMap>
+#include <QtQml/qqmlinfo.h>
+#include <QtQml/qqmlregistration.h>
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstddef>
+#include <functional>
+#include <limits>
+#include <memory>
+#include <optional>
+#include <utility>
+#include <vector>
+
+// 每列为实际采集区间，每行为通道给出的斜距门。Qt 数据入口由具体通道提供。
+class RadialWindHeatmapItem : public QuickChartItem
+{
+    Q_OBJECT
+    QML_ELEMENT
+    QML_UNCREATABLE("由具体通道图窗实现")
+    Q_PROPERTY(QVariantMap configuration READ configuration WRITE setConfiguration REQUIRED)
+
+public:
+    explicit RadialWindHeatmapItem(QQuickItem *parent = nullptr) : QuickChartItem(1.0, 1, parent)
+    {
+        xAxis_.title = QStringLiteral("时间");
+        yAxis_.title = QStringLiteral("斜距 (m)");
+        timeAxis_.initialize(xAxis_, 1.0, std::nullopt);
+    }
+
+    DISABLE_COPY_MOVE(RadialWindHeatmapItem)
+
+    [[nodiscard]] QVariantMap configuration() const
+    {
+        return {{"gateEdges", QVariant::fromValue(StaticRangeEdges{gateEdges_})},
+                {"capacity", capacity_}, {"intervalSeconds", timeAxis_.intervalSeconds()},
+                {"maximumSpeed", maximumSpeed_}};
+    }
+
+    void setConfiguration(const QVariantMap &value)
+    {
+        if (isComponentComplete()) {
+            qmlWarning(this) << "Chart configuration is creation-only.";
+            return;
+        }
+        configure(value);
+    }
+
+    // 门边界的前 N 项是 N 个可见门的起点，末项是最后一门的结束位置。
+    template<MappingLike Range>
+    [[nodiscard]] bool appendColumn(RxTime begin, RxTime end, const std::shared_ptr<const Array1D<Range>> &frame)
+    {
+        if (!history_ || !frame || begin >= end
+            || (!history_->empty() && begin < static_cast<const RxTime &>(history_->back())))
+            return false;
+        const auto gates = gateEdges_.size() - 1;
+        if (gates > Range::count)
+            return false;
+        const auto mask = Range::count - gates;
+        for (std::size_t gate = 0; gate < gates; ++gate)
+            if (Array1D<Range>::axis.at(mask + gate) != gateEdges_[gate]) return false;
+
+        // 只保留可见门起点及原帧的控制块，绘制时取绝对值。
+        std::shared_ptr<const double[]> values(frame, std::addressof((*frame)[mask]));
+        if (!history_->append({end, {begin, std::move(values)}}))
+            return false;
+        dataChanged();
+        return true;
+    }
+
+protected:
+    explicit RadialWindHeatmapItem(const QVariantMap &configuration, QQuickItem *parent = nullptr)
+        : RadialWindHeatmapItem(parent)
+    { configure(configuration); }
+
+    ~RadialWindHeatmapItem() override = default;
+
+    int drawMarks(QSGNode *clip, int firstIndex, const QRectF &plot) override
+    {
+        while (clip->childCount() <= firstIndex) {
+            auto *node = new QSGGeometryNode;
+            auto *geometry = new QSGGeometry(QSGGeometry::defaultAttributes_ColoredPoint2D(), 3);
+            geometry->setDrawingMode(QSGGeometry::DrawTriangles);
+            node->setGeometry(geometry);
+            node->setFlag(QSGNode::OwnsGeometry);
+            node->setMaterial(new QSGVertexColorMaterial);
+            node->setFlag(QSGNode::OwnsMaterial);
+            clip->appendChildNode(node);
+        }
+        auto *node = static_cast<QSGGeometryNode *>(clip->childAtIndex(firstIndex));
+        auto &geometry = *node->geometry();
+        const int written = fillVisibleCells(geometry, plot);
+        if (written == 0) {
+            // 保留着色节点的位置，避免和父类的悬停线节点混用。
+            auto *vertices = geometry.vertexDataAsColoredPoint2D();
+            for (int i = 0; i < 3; ++i)
+                vertices[i].set(-1.0f, -1.0f, 0, 0, 0, 0);
+        }
+        geometry.setVertexCount(std::max(3, written));
+        node->markDirty(QSGNode::DirtyGeometry);
+        return 1;
+    }
+
+    void paintMarkLabels(QPainter *painter, const QRectF &plot) const override
+    {
+        if (plot.width() < 130 || plot.height() < 44)
+            return;
+        const QRectF key(plot.right() - 118.0, plot.top() + 6.0, 112.0, 32.0);
+        const QRectF bar(key.left() + 4.0, key.top() + 4.0, key.width() - 8.0, 8.0);
+        painter->fillRect(key, background());
+        QLinearGradient gradient(bar.topLeft(), bar.topRight());
+        for (int stop = 0; stop <= 4; ++stop) {
+            const double fraction = stop / 4.0;
+            gradient.setColorAt(fraction, colorAt(fraction));
+        }
+        painter->fillRect(bar, gradient);
+        painter->setPen(foreground());
+        const QRectF labels(bar.left(), bar.bottom(), bar.width(), 16.0);
+        painter->drawText(labels, Qt::AlignLeft, QStringLiteral("0"));
+        painter->drawText(labels, Qt::AlignRight, QStringLiteral("%1 m/s").arg(maximumSpeed_));
+    }
+
+private:
+    struct ColumnData
+    {
+        RxTime begin;
+        std::shared_ptr<const double[]> values;
+    };
+    static_assert(ValueObject<ColumnData>);
+    using Column = WallClockElement<ColumnData>;
+    using History = WallClockHistory<Column>;
+    static constexpr int kVerticesPerCell = 6;
+
+    void configure(const QVariantMap &value)
+    {
+        auto edges = value.value("gateEdges").value<StaticRangeEdges>().values;
+        const int capacity = value.value("capacity").toInt();
+        const double interval = value.value("intervalSeconds").toDouble();
+        const double maximumSpeed = value.value("maximumSpeed", 24.0).toDouble();
+        if (capacity < 1 || edges.size() < 2
+            || edges.size() - 1 > static_cast<std::size_t>(std::numeric_limits<int>::max() / kVerticesPerCell / capacity)
+            || !std::ranges::all_of(edges, [](double v) { return std::isfinite(v); })
+            || std::ranges::adjacent_find(edges, std::greater_equal<double>{}) != edges.end()
+            || !std::isfinite(edges.back() - edges.front())
+            || !std::isfinite(interval) || !(interval > 0.0)
+            || !std::isfinite(maximumSpeed) || !(maximumSpeed > 0.0))
+            qFatal("Invalid radial wind heatmap configuration.");
+
+        history_ = std::make_unique<History>(static_cast<std::size_t>(capacity));
+        capacity_ = capacity;
+        maximumSpeed_ = maximumSpeed;
+        gateEdges_ = std::move(edges);
+        timeAxis_.resetEmptyAnchor();
+        timeAxis_.initialize(xAxis_, interval, std::nullopt);
+        yAxis_.lo = gateEdges_.front();
+        yAxis_.hi = gateEdges_.back();
+    }
+
+    [[nodiscard]] static double seconds(RxTime time)
+    { return std::chrono::duration<double>(time.time_since_epoch()).count(); }
+
+    [[nodiscard]] TimeAxis::SampleRange sampleTimeRange() const
+    {
+        if (!history_ || history_->empty())
+            return std::nullopt;
+        return std::pair{seconds(history_->at(0).begin), seconds(history_->back())};
+    }
+
+    [[nodiscard]] std::pair<double, double> boundsX(double, double) const override
+    { return timeAxis_.bounds(sampleTimeRange()); }
+    [[nodiscard]] double fullSpanX() const override { return timeAxis_.fullSpan(sampleTimeRange()); }
+
+    [[nodiscard]] std::pair<double, double> boundsY(double, double) const override
+    { return gateEdges_.empty() ? std::pair{0.0, 1.0} : std::pair{gateEdges_.front(), gateEdges_.back()}; }
+    [[nodiscard]] double fullSpanY() const override
+    {
+        const auto [lo, hi] = boundsY(0.0, 0.0);
+        return hi - lo;
+    }
+
+    [[nodiscard]] QList<AxisText> ticksX(double lo, double hi, int target) const override
+    { return ChartTicks::clock(lo, hi, target); }
+    [[nodiscard]] QList<AxisText> ticksY(double lo, double hi, int target) const override
+    { return ChartTicks::decimal(lo, hi, target); }
+
+    [[nodiscard]] static QColor colorAt(double fraction)
+    { return QColor::fromHsvF(static_cast<float>((240.0 / 360.0) * (1.0 - fraction)), 0.85f, 0.95f); }
+
+    [[nodiscard]] int fillVisibleCells(QSGGeometry &geometry, const QRectF &plot) const
+    {
+        if (!history_ || history_->empty() || plot.isEmpty() || !(xAxis_.span() > 0.0) || !(yAxis_.span() > 0.0))
+            return 0;
+
+        const auto firstColumn = std::upper_bound(history_->begin(), history_->end(), xAxis_.lo,
+            [](double left, const Column &column) { return left < seconds(column); });
+        const auto lastColumn = std::lower_bound(firstColumn, history_->end(), xAxis_.hi,
+            [](const Column &column, double right) { return seconds(column.begin) < right; });
+        const auto firstGate = std::max<std::ptrdiff_t>(0,
+            std::upper_bound(gateEdges_.begin(), gateEdges_.end(), yAxis_.lo) - gateEdges_.begin() - 1);
+        const auto lastGate = std::min(static_cast<std::ptrdiff_t>(gateEdges_.size() - 1),
+            std::lower_bound(gateEdges_.begin(), gateEdges_.end(), yAxis_.hi) - gateEdges_.begin());
+        if (firstColumn == lastColumn || firstGate >= lastGate)
+            return 0;
+
+        const auto vertexLimit = static_cast<int>((lastColumn - firstColumn) * (lastGate - firstGate) * kVerticesPerCell);
+        if (vertexLimit > geometry.vertexCount())
+            geometry.allocate(vertexLimit);
+        auto *vertices = geometry.vertexDataAsColoredPoint2D();
+        int written = 0;
+        for (auto column = firstColumn; column != lastColumn; ++column) {
+            const auto left = static_cast<float>(xAxis_.toPixel(seconds(column->begin), plot.left(), plot.right()));
+            const auto right = static_cast<float>(xAxis_.toPixel(seconds(*column), plot.left(), plot.right()));
+            auto bottom = static_cast<float>(yAxis_.toPixel(gateEdges_[firstGate], plot.bottom(), plot.top()));
+            for (auto gate = firstGate; gate < lastGate; ++gate) {
+                const auto top = static_cast<float>(yAxis_.toPixel(gateEdges_[gate + 1], plot.bottom(), plot.top()));
+                const double value = column->values[gate];
+                if (std::isfinite(value) && right > left && bottom > top) {
+                    const auto color = colorAt(std::min(std::abs(value) / maximumSpeed_, 1.0));
+                    writeCell(vertices + written, left, right, top, bottom, color);
+                    written += kVerticesPerCell;
+                }
+                bottom = top;
+            }
+        }
+        return written;
+    }
+
+    static void writeCell(QSGGeometry::ColoredPoint2D *vertices, float left, float right,
+                          float top, float bottom, const QColor &color)
+    {
+        const auto r = static_cast<unsigned char>(color.red());
+        const auto g = static_cast<unsigned char>(color.green());
+        const auto b = static_cast<unsigned char>(color.blue());
+        vertices[0].set(left, bottom, r, g, b, 255);
+        vertices[1].set(right, bottom, r, g, b, 255);
+        vertices[2].set(left, top, r, g, b, 255);
+        vertices[3].set(left, top, r, g, b, 255);
+        vertices[4].set(right, bottom, r, g, b, 255);
+        vertices[5].set(right, top, r, g, b, 255);
+    }
+
+    TimeAxis timeAxis_;
+    std::vector<double> gateEdges_;
+    std::unique_ptr<History> history_;
+    int capacity_ = 0;
+    double maximumSpeed_ = 24.0;
+};
+
+static_assert(StationaryObject<RadialWindHeatmapItem>);
