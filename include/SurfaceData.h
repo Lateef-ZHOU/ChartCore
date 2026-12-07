@@ -1,5 +1,7 @@
 #pragma once
 #include "SurfaceState.h"
+#include <algorithm>
+#include <cmath>
 #include <optional>
 #include <span>
 
@@ -15,16 +17,14 @@ inline std::optional<PreparedSurface> prepareSurface(std::span<const double> val
     const auto size = static_cast<qsizetype>(values.size());
     const auto valueAt = [&](qsizetype i) { return i < size ? values[static_cast<std::size_t>(i)] : 0.0; };
     const bool automatic = low == high;
-    double minimum = valueAt(0), maximum = minimum;
-    for (qsizetype i = 0; i < count; ++i) {
-        const double value = valueAt(i);
-        if (!std::isfinite(value)) return std::nullopt;
-        minimum = std::min(minimum, value);
-        maximum = std::max(maximum, value);
-    }
     if (automatic) {
-        low = minimum;
-        high = maximum;
+        low = high = valueAt(0);
+        for (qsizetype i = 0; i < count; ++i) {
+            const double value = valueAt(i);
+            if (!std::isfinite(value)) return std::nullopt;
+            low = std::min(low, value);
+            high = std::max(high, value);
+        }
         // 常量帧仍是一张平面；用零作另一端，全零帧采用 [0,1]，避免坐标与归一化退化。
         if (low == high) {
             low = std::min(0.0, low);
@@ -39,7 +39,11 @@ inline std::optional<PreparedSurface> prepareSurface(std::span<const double> val
         .zMin = low, .zMax = high};
     result.heights.resize(count);
     for (qsizetype i = 0; i < count; ++i) {
-        const double value = automatic ? valueAt(i) : std::clamp(valueAt(i), low, high);
+        double value = valueAt(i);
+        if (!automatic) {
+            if (!std::isfinite(value)) return std::nullopt;
+            value = std::clamp(value, low, high);
+        }
         result.heights[i] = static_cast<float>((value - low) / span);
     }
     return result;

@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <limits>
 #include <memory>
 #include "AngleChartItem.h"
 #include <QtQml/QQmlExtensionPlugin>
@@ -83,6 +84,27 @@ Item {
     if (plot->setSpectrum(std::make_shared<const WrongSurface>(), 0, 100)
         || plot->surface().revision != revision) return 17;
     {
+        const auto &surface = plot->surface();
+        const std::array shortFrame{-150.0, -50.0, 150.0};
+        const auto fixed = prepareSurface(shortFrame, surface.axes, surface.grid, -100.0, 100.0);
+        QVector<float> padded(surface.grid.pointCount(), 0.5f);
+        padded[0] = 0.0f;
+        padded[1] = 0.25f;
+        padded[2] = 1.0f;
+        if (!fixed || fixed->zMin != -100.0 || fixed->zMax != 100.0 || fixed->heights != padded) return 20;
+
+        std::array<double, TestRange::count * TestFrequency::count + 1> longFrame{};
+        longFrame.fill(50.0);
+        longFrame.back() = std::numeric_limits<double>::infinity();
+        const auto truncated = prepareSurface(longFrame, surface.axes, surface.grid, 0.0, 100.0);
+        if (!truncated || truncated->heights != QVector<float>(surface.grid.pointCount(), 0.5f)) return 21;
+
+        const auto automatic = prepareSurface(shortFrame, surface.axes, surface.grid, 9.0, 9.0);
+        if (!automatic || automatic->zMin != -150.0 || automatic->zMax != 150.0
+            || automatic->heights.front() != 0.0f || automatic->heights[2] != 1.0f
+            || automatic->heights.back() != 0.5f) return 22;
+    }
+    {
         using MaskedGrid = TestGrid<MonotonicTableMapping<SurfaceRowCoordinates<65>>>;
         using MismatchedGrid = TestGrid<MonotonicTableMapping<SurfaceRowCoordinates<66>>>;
         TestSurface masked;
@@ -104,6 +126,14 @@ Item {
         std::fill(mismatch->begin(), mismatch->end(), 90.0);
         if (masked.setSpectrum<MismatchedGrid>(mismatch, 0, 100) || masked.surface().revision != maskedRevision
             || masked.surface().heights != expected) return 19;
+
+        auto invalid = std::make_shared<MaskedGrid>();
+        std::fill(invalid->begin(), invalid->end(), 90.0);
+        for (double sample : {std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity()}) {
+            (*invalid)[invalid->size() - 1] = sample;
+            if (masked.setSpectrum<MaskedGrid>(invalid, 0, 100) || masked.surface().revision != maskedRevision
+                || masked.surface().heights != expected) return 23;
+        }
     }
     auto frame = std::make_shared<TestSurfaceGrid>();
     std::fill(frame->begin(), frame->end(), 7.0);

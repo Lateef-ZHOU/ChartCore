@@ -56,6 +56,8 @@ Windows MSVC Release 构建、公开头独立编译和 CTest 4/4 通过。临时
 
 2026-12-07：径向风、CNR 和功率谱曲面接收非均匀帧时，直接逐项比较图窗距离坐标与型号静态轴。比较时沿用遮蔽后的坐标偏移，有任何差异就保留上一帧显示。
 
+曲面使用固定 Z 量程时，在一遍内检查输入值、钳位并生成归一化高度。自动量程先扫描极值，再生成高度。短帧补零，超出网格的尾部不读取，网格内有非有限点时保留上一张曲面。
+
 ## 2026-11-20：轴配置迁入 SurfaceGrid（用户定）
 
 `SurfaceGrid` 从仅含行列数扩充为同时持有两条物理轴的起点与步长，并提供 `hasValidAxes`/`sameAxes`/`rowPosition`/`columnPosition`。功率谱创建配置、显示快照与坐标标注不再引用 Algorithm 的 `LinearArray2D`；`LinearSpectrumPtr` 替换为 `std::shared_ptr<const SurfaceGrid>`。数值仍通过 `std::span<const double>` 传入，轴对象只描述网格。渲染、抽稀、四束历史与取消链不变。
