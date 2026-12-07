@@ -7,7 +7,6 @@
 #include <optional>
 #include <utility>
 #include <QColor>
-#include <QDateTime>
 #include <QEasingCurve>
 #include <QFont>
 #include <QFontMetricsF>
@@ -251,10 +250,8 @@ class QuickChartItem : public QQuickItem
 public:
     // cellMinPx / bandExp = **本图一个格子的像素政策**（见 binX）。子类出生时就定死，此后不改，
     // 所以走构造函数当 const 成员。
-    // 时间图的横轴跟随保留数据；其他图覆写 boundsX / fullSpanX。
     explicit QuickChartItem(const double cellMinPx, const int bandExp, QQuickItem *parent = nullptr)
-        : QQuickItem(parent), cellMinPx_(cellMinPx > 0.0 ? cellMinPx : 1.0), bandExp_(bandExp > 0 ? bandExp : 1),
-          emptyTimeAnchor_(QDateTime::currentMSecsSinceEpoch() / 1000.0)
+        : QQuickItem(parent), cellMinPx_(cellMinPx > 0.0 ? cellMinPx : 1.0), bandExp_(bandExp > 0 ? bandExp : 1)
     {
         setFlag(ItemHasContents, true);
         setAcceptHoverEvents(true);
@@ -378,30 +375,11 @@ protected:
     // 一个格子至少占多少像素 / 档位带宽 2^bandExp 倍。出生即定（见 ctor）。
     const double cellMinPx_;
     const int bandExp_;
-private:
-    double sampleIntervalSec_ = 0.0;
-    double emptyTimeAnchor_;
-protected:
-    [[nodiscard]] double sampleIntervalSeconds() const { return sampleIntervalSec_; }
+
     void initializeInteraction(bool hoverOnY, bool yOnRight)
     {
         hoverOnY_ = hoverOnY;
         yOnRight_ = yOnRight;
-    }
-    // 非时间图覆写横轴范围。时间图从本图保留的数据提供首末时刻。
-    [[nodiscard]] virtual std::optional<std::pair<double, double>> sampleTimeRange() const { return std::nullopt; }
-
-    void initializeTimeAxis(double interval)
-    {
-        sampleIntervalSec_ = interval;
-        const auto [lo, hi] = timeBounds();
-        xAxis_.lo = lo;
-        xAxis_.hi = hi;
-    }
-
-    void resetEmptyTimeAnchor()
-    {
-        emptyTimeAnchor_ = QDateTime::currentMSecsSinceEpoch() / 1000.0;
     }
 
 private:
@@ -445,25 +423,10 @@ protected:
     // ——它是个函数不是一个事实，谁也不该把它存起来。
     // 传进来的不一定是当前区间：缩放时问的是「缩完之后」的那个（见 wheelEvent）。
     //
-    [[nodiscard]] virtual std::pair<double, double> boundsX(double, double) const { return timeBounds(); }
+    [[nodiscard]] virtual std::pair<double, double> boundsX(double lo, double hi) const = 0;
     [[nodiscard]] virtual std::pair<double, double> boundsY(double lo, double hi) const = 0;
-
-    [[nodiscard]] virtual double fullSpanX() const
-    {
-        const auto [lo, hi] = timeBounds();
-        return hi - lo;
-    }
+    [[nodiscard]] virtual double fullSpanX() const = 0;
     [[nodiscard]] virtual double fullSpanY() const = 0;
-
-    [[nodiscard]] std::pair<double, double> timeBounds() const
-    {
-        Q_ASSERT(sampleIntervalSec_ > 0.0);
-        const auto range = sampleTimeRange();
-        if (range && range->second > range->first)
-            return *range;
-        const double hi = range ? range->second : emptyTimeAnchor_;
-        return {hi - sampleIntervalSec_, hi};
-    }
 
     // ── 格子该多大：**基类算，子类只说视口里有几个单位** ──────────────────────────────
     // 「一个格子占几个单位」= 把「一个格子至少 cellMinPx 像素」这条**布局**要求，按当前的

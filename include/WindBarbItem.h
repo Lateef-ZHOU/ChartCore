@@ -29,6 +29,7 @@
 #include "ChartThinning.h"
 #include "ChartTicks.h"    // clock / decimal
 #include "QuickChartItem.h"
+#include "TimeAxis.h"
 
 // ============================================================
 // WindBarbItem.h —— 风羽图（时间 × 高度，每格一根风羽）
@@ -134,7 +135,7 @@ protected:
     int minimumLayers() const { return heightBins_; }
     // 绘图遮蔽：图上第 0 门对应模型第 rangeMask 门。
     [[nodiscard]] int rangeMask() const { return rangeMask_; }
-    [[nodiscard]] std::optional<std::pair<double, double>> sampleTimeRange() const override
+    [[nodiscard]] TimeAxis::SampleRange sampleTimeRange() const
     {
         const int size = columnCount();
         if (size == 0)
@@ -142,6 +143,10 @@ protected:
         return std::pair{std::chrono::duration<double>(columnTime(0).time_since_epoch()).count(),
                          std::chrono::duration<double>(columnTime(size - 1).time_since_epoch()).count()};
     }
+
+    [[nodiscard]] std::pair<double, double> boundsX(double, double) const override
+    { return timeAxis_.bounds(sampleTimeRange()); }
+    [[nodiscard]] double fullSpanX() const override { return timeAxis_.fullSpan(sampleTimeRange()); }
     int drawMarks(QSGNode *clip, int firstIndex, const QRectF &plot) override
     {
         // 取（必要时新建）逐顶点着色的几何节点
@@ -510,12 +515,13 @@ protected:
             ? bucketed(minHeight, maxHeight, 1.0) : std::pair{minHeight, maxHeight};
         capacity_ = capacity;
         resetHistory(static_cast<std::size_t>(capacity));
-        resetEmptyTimeAnchor();
-        initializeTimeAxis(column);
+        timeAxis_.resetEmptyAnchor();
+        timeAxis_.initialize(xAxis_, column, sampleTimeRange());
         yAxis_.lo = emptyHeightBounds_.first;
         yAxis_.hi = emptyHeightBounds_.second;
     }
 private:
+    TimeAxis timeAxis_;
     int capacity_ = 2;
     int heightBins_ = 1;
     int rangeMask_ = 0; // 绘图遮蔽：图上第 0 门对应模型第 rangeMask 门

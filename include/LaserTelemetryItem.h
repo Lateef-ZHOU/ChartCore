@@ -16,6 +16,7 @@
 #include <QtQml/qqmlregistration.h>
 #include "ChartTicks.h"
 #include "SeriesChart.h"
+#include "TimeAxis.h"
 #include "ChartTypes.h"
 
 // 趋势图的通道仅在创建时配置；未指定时沿用激光器的三组图例。
@@ -46,7 +47,7 @@ public:
         for (qsizetype i = 0; i < keys_.size(); ++i)
             channels.append(QVariantMap{{"key", keys_[i]}, {"name", series_[i].name}});
         return {{"channels", channels}, {"quantity", quantity_}, {"minimum", minimum_}, {"maximum", maximum_},
-                {"intervalSeconds", sampleIntervalSeconds()}, {"capacity", capacity_}};
+                {"intervalSeconds", timeAxis_.intervalSeconds()}, {"capacity", capacity_}};
     }
     void setConfiguration(const QVariantMap &value)
     {
@@ -99,8 +100,8 @@ private:
         yAxis_.hi = maximum;
         yAxis_.minSpan = (maximum - minimum) / 1000.0;
         xAxis_.minSpan = std::min(1.0, interval);
-        resetEmptyTimeAnchor();
-        initializeTimeAxis(interval);
+        timeAxis_.resetEmptyAnchor();
+        timeAxis_.initialize(xAxis_, interval, sampleTimeRange());
     }
 
 public:
@@ -133,13 +134,13 @@ public:
     {
         for (auto &curve : series_)
             curve.points.clear();
-        resetEmptyTimeAnchor();
+        timeAxis_.resetEmptyAnchor();
         clearHover();
         dataChanged();
     }
 
 protected:
-    [[nodiscard]] std::optional<std::pair<double, double>> sampleTimeRange() const override
+    [[nodiscard]] TimeAxis::SampleRange sampleTimeRange() const
     {
         const auto &points = series_.first().points;
         if (points.isEmpty())
@@ -152,6 +153,9 @@ protected:
         return std::pair{first, last};
     }
 
+    [[nodiscard]] std::pair<double, double> boundsX(double, double) const override
+    { return timeAxis_.bounds(sampleTimeRange()); }
+    [[nodiscard]] double fullSpanX() const override { return timeAxis_.fullSpan(sampleTimeRange()); }
     [[nodiscard]] const QList<Series> &series() const override { return series_; }
     [[nodiscard]] std::pair<double, double> boundsY(double, double) const override { return {minimum_, maximum_}; }
     [[nodiscard]] double fullSpanY() const override { return maximum_ - minimum_; }
@@ -202,5 +206,6 @@ private:
     Quantity quantity_ = Temperature;
     double minimum_ = 0, maximum_ = 100;
     int capacity_ = 132;
+    TimeAxis timeAxis_;
     QList<Series> series_;
 };

@@ -18,6 +18,7 @@
 
 #include "ChartTicks.h"
 #include "SeriesChart.h"
+#include "TimeAxis.h"
 #include "ChartTypes.h"
 #include "GMBFamily/GimbalModel.h"
 #include "WallClockHistory.h"
@@ -70,7 +71,7 @@ public:
     }
     QVariantMap configuration() const
     {
-        return {{"capacity", kMaxPoints}, {"intervalSeconds", sampleIntervalSeconds()}};
+        return {{"capacity", kMaxPoints}, {"intervalSeconds", timeAxis_.intervalSeconds()}};
     }
     void setConfiguration(const QVariantMap &value)
     {
@@ -123,7 +124,7 @@ public:
     }
 
 protected:
-    [[nodiscard]] std::optional<std::pair<double, double>> sampleTimeRange() const override
+    [[nodiscard]] TimeAxis::SampleRange sampleTimeRange() const
     {
         if (times_->empty())
             return std::nullopt;
@@ -131,7 +132,10 @@ protected:
                          std::chrono::duration<double>(times_->back().time_since_epoch()).count()};
     }
 
-    // 横轴范围由基类根据保留样本的首末时刻确定。
+    [[nodiscard]] std::pair<double, double> boundsX(double, double) const override
+    { return timeAxis_.bounds(sampleTimeRange()); }
+    [[nodiscard]] double fullSpanX() const override { return timeAxis_.fullSpan(sampleTimeRange()); }
+
     // 纵轴恒是 0～360°：水平 / 方位占满 0～360；俯仰与高度角只落在其中一小段，负值（铭辰俯仰可到
     // −2°）画出界、被裁掉，可接受。
     // 对照基类 `bucketed` 上方那张表，本轴是「范围恒定 + bin 恒定」那一格：范围是值域、不随实测角
@@ -197,9 +201,10 @@ private:
         // 创建期再次配置时也保留已有点，并维持时间环与曲线的下标对应。
         for (auto &curve : series_)
             if (const auto over = curve.points.size() - kMaxPoints; over > 0) curve.points.remove(0, over);
-        initializeTimeAxis(interval);
+        timeAxis_.initialize(xAxis_, interval, sampleTimeRange());
     }
     const QList<Series> &series() const override { return series_; }
+    TimeAxis timeAxis_;
     QList<Series> series_;
     std::unique_ptr<TimeHistory> times_ =
         std::make_unique<TimeHistory>(1); // 与四条曲线同进同删；角度直接读曲线。
