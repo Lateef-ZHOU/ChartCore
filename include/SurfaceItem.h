@@ -21,6 +21,8 @@
 #include <functional>
 #include <memory>
 #include <limits>
+#include <ranges>
+#include <span>
 
 namespace SurfaceRenderDetail {
 // 固定超采样策略：同时过滤曲面轮廓与片元网线，不提供运行时模式选择。
@@ -303,10 +305,9 @@ public:
         }
         else
         {
-            std::vector<double> expected;
-            expected.reserve(static_cast<std::size_t>(axes_->rows));
             const double origin = mask == 0 ? 0.0 : Grid::rowAxis.at(mask);
-            for (auto i = mask; i < Range::count; ++i) expected.push_back(Range::edges[i] - origin);
+            const auto expected = std::span{Range::edges}.subspan(mask)
+                | std::views::transform([origin](double coordinate) { return coordinate - origin; });
             if (!std::ranges::equal(axes_->rowEdges, expected)) return false;
         }
         const std::span<const double> all(values->begin(), values->size());

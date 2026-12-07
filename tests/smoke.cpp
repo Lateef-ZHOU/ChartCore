@@ -1,4 +1,5 @@
 #include "Grid2D.h"
+#include "ObjectPolicy.h"
 #include "SurfaceItem.h"
 #include "Wind2DItem.h"
 #include <QEvent>
@@ -6,6 +7,9 @@
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QDebug>
+#include <algorithm>
+#include <array>
+#include <cstddef>
 #include <memory>
 #include "AngleChartItem.h"
 #include <QtQml/QQmlExtensionPlugin>
@@ -21,6 +25,14 @@ class TestGrid final : public Grid2D<Range, TestFrequency>
 public:
     constexpr TestGrid() noexcept = default;
 };
+
+template<int Last>
+struct SurfaceRowCoordinates final
+{
+    static constexpr std::size_t size = 4;
+    [[nodiscard]] static consteval std::array<double, size> makeCoordinates() noexcept
+    { return {10.0, 25.0, 40.0, static_cast<double>(Last)}; }
+};
 }
 using TestSurfaceGrid = TestGrid<TestRange>;
 using TestSpectrum = std::shared_ptr<const TestSurfaceGrid>;
@@ -30,6 +42,8 @@ class TestSurface : public SurfaceItem {
     Q_OBJECT
 public:
     explicit TestSurface(QQuickItem *parent = nullptr) : SurfaceItem(parent) {}
+    using SurfaceItem::classBegin;
+    using SurfaceItem::componentComplete;
     Q_INVOKABLE bool setData(TestSpectrum frame, double low, double high) { return setSpectrum(frame, low, high); }
 };
 int main(int argc, char **argv)
@@ -68,6 +82,29 @@ Item {
     const auto revision = plot->surface().revision;
     if (plot->setSpectrum(std::make_shared<const WrongSurface>(), 0, 100)
         || plot->surface().revision != revision) return 17;
+    {
+        using MaskedGrid = TestGrid<MonotonicTableMapping<SurfaceRowCoordinates<65>>>;
+        using MismatchedGrid = TestGrid<MonotonicTableMapping<SurfaceRowCoordinates<66>>>;
+        TestSurface masked;
+        masked.classBegin();
+        masked.setConfiguration({{"rows", 3}, {"columns", 3}, {"rowStart", 0.0},
+            {"columnStart", TestFrequency::start}, {"columnStep", TestFrequency::step},
+            {"rowEdges", QVariant::fromValue(StaticRangeEdges{{0.0, 15.0, 40.0}})}});
+        masked.componentComplete();
+
+        auto spectrum = std::make_shared<MaskedGrid>();
+        auto next = spectrum->begin();
+        for (double value : {100.0, 25.0, 50.0, 75.0})
+            next = std::fill_n(next, TestFrequency::count, value);
+        const QVector<float> expected{0.25f, 0.25f, 0.25f, 0.5f, 0.5f, 0.5f, 0.75f, 0.75f, 0.75f};
+        if (!masked.setSpectrum<MaskedGrid>(spectrum, 0, 100) || masked.surface().heights != expected) return 18;
+
+        const auto maskedRevision = masked.surface().revision;
+        auto mismatch = std::make_shared<MismatchedGrid>();
+        std::fill(mismatch->begin(), mismatch->end(), 90.0);
+        if (masked.setSpectrum<MismatchedGrid>(mismatch, 0, 100) || masked.surface().revision != maskedRevision
+            || masked.surface().heights != expected) return 19;
+    }
     auto frame = std::make_shared<TestSurfaceGrid>();
     std::fill(frame->begin(), frame->end(), 7.0);
     const double *address = &(*frame)[0];
@@ -122,5 +159,6 @@ Item {
 }
 
 static_assert(StationaryObject<TestSurfaceGrid>);
+static_assert(ValueObject<SurfaceRowCoordinates<65>>);
 
 #include "smoke.moc"
