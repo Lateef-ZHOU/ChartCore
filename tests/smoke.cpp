@@ -84,22 +84,23 @@ Item {
     if (plot->setSpectrum(std::make_shared<const WrongSurface>(), 0, 100)
         || plot->surface().revision != revision) return 17;
     {
-        const auto &surface = plot->surface();
+        const auto &axes = plot->surface().axes;
+        constexpr auto pointCount = static_cast<qsizetype>(TestRange::count * TestFrequency::count);
         const std::array shortFrame{-150.0, -50.0, 150.0};
-        const auto fixed = prepareSurface(shortFrame, surface.axes, surface.grid, -100.0, 100.0);
-        QVector<float> padded(surface.grid.pointCount(), 0.5f);
+        const auto fixed = prepareSurface(shortFrame, axes, -100.0, 100.0);
+        QVector<float> padded(pointCount, 0.5f);
         padded[0] = 0.0f;
         padded[1] = 0.25f;
         padded[2] = 1.0f;
-        if (!fixed || fixed->zMin != -100.0 || fixed->zMax != 100.0 || fixed->heights != padded) return 20;
+        if (!fixed || fixed->axes != axes || fixed->zMin != -100.0 || fixed->zMax != 100.0 || fixed->heights != padded) return 20;
 
-        std::array<double, TestRange::count * TestFrequency::count + 1> longFrame{};
+        std::array<double, pointCount + 1> longFrame{};
         longFrame.fill(50.0);
         longFrame.back() = std::numeric_limits<double>::infinity();
-        const auto truncated = prepareSurface(longFrame, surface.axes, surface.grid, 0.0, 100.0);
-        if (!truncated || truncated->heights != QVector<float>(surface.grid.pointCount(), 0.5f)) return 21;
+        const auto truncated = prepareSurface(longFrame, axes, 0.0, 100.0);
+        if (!truncated || truncated->heights != QVector<float>(pointCount, 0.5f)) return 21;
 
-        const auto automatic = prepareSurface(shortFrame, surface.axes, surface.grid, 9.0, 9.0);
+        const auto automatic = prepareSurface(shortFrame, axes, 9.0, 9.0);
         if (!automatic || automatic->zMin != -150.0 || automatic->zMax != 150.0
             || automatic->heights.front() != 0.0f || automatic->heights[2] != 1.0f
             || automatic->heights.back() != 0.5f) return 22;

@@ -133,7 +133,7 @@ protected:
         if (measuring && stats_->timestampsSupported.load())
             timing.delayedWindowGpuMs = commands->lastCompletedGpuTime() * 1000.0;
         auto *updates = rhi_->nextResourceUpdateBatch();
-        const bool hasSurface = !surface_.heights.isEmpty() && surface_.heights.size() == surface_.grid.pointCount();
+        const bool hasSurface = !surface_.heights.isEmpty() && surface_.heights.size() == surface_.axes->pointCount();
         if (hasSurface && grid_ != *surface_.axes) {
             grid_ = *surface_.axes;
             indexCount_ = (grid_.rows - 1) * (grid_.columns - 1) * 6;
@@ -264,20 +264,19 @@ public:
             qmlWarning(this) << "Chart configuration is creation-only.";
             return;
         }
-        const SurfaceGrid grid{value.value("rows").toInt(), value.value("columns").toInt()};
         // 创建时固定坐标轴，收到谱时核对其规格与配置一致。
         const auto rowEdges = value.value("rowEdges");
         rowEdgeBuffer_ = rowEdges.value<StaticRangeEdges>().values;
         const std::span<const double> edges(rowEdgeBuffer_);
-        auto axes = std::make_shared<const SurfaceGrid>(grid.rows, grid.columns, value.value("rowStart").toDouble(),
-                                         value.value("rowStep").toDouble(), value.value("columnStart").toDouble(),
-                                         value.value("columnStep").toDouble(), edges);
-        if (grid.rows < 2 || grid.columns < 2 || qint64(grid.rows) * grid.columns > std::numeric_limits<int>::max() / 6
+        auto axes = std::make_shared<const SurfaceGrid>(
+            value.value("rows").toInt(), value.value("columns").toInt(),
+            value.value("rowStart").toDouble(), value.value("rowStep").toDouble(),
+            value.value("columnStart").toDouble(), value.value("columnStep").toDouble(), edges);
+        if (axes->rows < 2 || axes->columns < 2 || qint64(axes->rows) * axes->columns > std::numeric_limits<int>::max() / 6
             || !value.value("rowStart").isValid() || !value.value("columnStart").isValid() || !axes->hasValidAxes()
             || (rowEdges.isValid() && edges.empty()))
             qFatal("Invalid surface grid.");
-        grid_ = grid;
-        axes_ = axes;
+        axes_ = std::move(axes);
     }
 
     // 首帧前只生成显示零平面，不分配虚构的业务功率谱。
@@ -317,7 +316,7 @@ private:
     // 已到数值绘制边界，借用仅持续到本次调用结束；原帧由调用方保活。
     bool setValues(std::span<const double> values, double low, double high)
     {
-        auto next = prepareSurface(values, axes_, grid_, low, high);
+        auto next = prepareSurface(values, axes_, low, high);
         if (!next) return false; // 非有限值不进入 GPU，也不破坏上次有效显示。
         next->revision = surface_.revision + 1;
         surface_ = std::move(*next);
@@ -389,7 +388,6 @@ private:
         foreground_ = palette->property("text").value<QColor>();
         update();
     }
-    SurfaceGrid grid_{2, 2};
     std::shared_ptr<const SurfaceGrid> axes_ = std::make_shared<const SurfaceGrid>(); // 配置给出的初始网格（不带元素）
     std::vector<double> rowEdgeBuffer_; // 遮蔽后轴坐标的存储（SurfaceGrid 借用）
     SurfaceAxesItem *const axisItem_;

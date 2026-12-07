@@ -67,8 +67,7 @@ struct PreparedSurface
 {
     QVector<float> heights;
     quint64 revision = 0;
-    SurfaceGrid grid;
-    std::shared_ptr<const SurfaceGrid> axes = std::make_shared<const SurfaceGrid>(); // 本帧两条物理轴（行 = 斜距 m、列 = 频率 MHz），只带网格不带元素
+    std::shared_ptr<const SurfaceGrid> axes = std::make_shared<const SurfaceGrid>(); // 本帧的尺寸与物理轴
     double zMin = 0, zMax = 1;
 };
 
