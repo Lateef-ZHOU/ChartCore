@@ -8,14 +8,18 @@
 // 绘制层的数值入口。行主序：行 = 距离门，列 = 频点。行列数和坐标都来自创建配置。
 // 短帧（含空帧）补零，长帧只取前 rows*columns 项，绝不续用上一帧的尾部（用户定）。
 inline std::optional<PreparedSurface> prepareSurface(std::span<const double> values, const std::shared_ptr<const SurfaceGrid> &axes,
-                                                     double low, double high)
+                                                     double low, double high, std::span<const double> tail = {})
 {
     if (!axes || axes->rows < 2 || axes->columns < 2
         || !axes->hasValidAxes() || !std::isfinite(low) || !std::isfinite(high) || high < low)
         return std::nullopt;
     const qsizetype count = axes->pointCount();
-    const auto size = static_cast<qsizetype>(values.size());
-    const auto valueAt = [&](qsizetype i) { return i < size ? values[static_cast<std::size_t>(i)] : 0.0; };
+    const auto valueAt = [&](qsizetype i) {
+        const auto index = static_cast<std::size_t>(i);
+        if (index < values.size()) return values[index];
+        const auto offset = index - values.size();
+        return offset < tail.size() ? tail[offset] : 0.0;
+    };
     const bool automatic = low == high;
     if (automatic) {
         low = high = valueAt(0);

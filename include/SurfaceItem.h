@@ -287,10 +287,18 @@ public:
     template<Grid2DLike Grid>
     bool setSpectrum(const std::shared_ptr<const Grid> &values, double low, double high)
     {
+        return values && setSpectrum<Grid>({values->begin(), values->size()}, {}, low, high);
+    }
+
+    // 两段已有数据在绘图数值入口顺次借读，共用同一份静态行列规格。
+    template<Grid2DLike Grid>
+    bool setSpectrum(std::span<const double> first, std::span<const double> second, double low, double high)
+    {
         using Range = typename Grid::RowAxisType;
         using Frequency = typename Grid::ColumnAxisType;
-        if (!values) return false;
         static_assert(LinearMappingLike<Frequency>, "绘图列轴暂只支持均匀频率");
+        constexpr std::size_t points = Range::count * Frequency::count;
+        if (first.size() > points || second.size() != points - first.size()) return false;
         constexpr int rangeCount = static_cast<int>(Range::count);
         if (axes_->rows > rangeCount) return false;
         const auto mask = static_cast<std::size_t>(rangeCount - axes_->rows); // 遮蔽是绘图配置：图上 0 m 对应模型第 mask 门
@@ -311,8 +319,9 @@ public:
                 | std::views::transform([origin](double coordinate) { return coordinate - origin; });
             if (!std::ranges::equal(axes_->rowEdges, expected)) return false;
         }
-        const std::span<const double> all(values->begin(), values->size());
-        return setValues(all.subspan(mask * Frequency::count), low, high);
+        const auto skip = mask * Frequency::count;
+        const auto firstSkip = std::min(skip, first.size());
+        return setValues(first.subspan(firstSkip), low, high, second.subspan(skip - firstSkip));
     }
 private:
     bool configureGrid(const QVariantMap &value)
@@ -332,9 +341,9 @@ private:
     }
 
     // 已到数值绘制边界，借用仅持续到本次调用结束；原帧由调用方保活。
-    bool setValues(std::span<const double> values, double low, double high)
+    bool setValues(std::span<const double> values, double low, double high, std::span<const double> tail = {})
     {
-        auto next = prepareSurface(values, axes_, low, high);
+        auto next = prepareSurface(values, axes_, low, high, tail);
         if (!next) return false; // 非有限值不进入 GPU，也不破坏上次有效显示。
         next->revision = surface_.revision + 1;
         surface_ = std::move(*next);

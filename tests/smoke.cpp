@@ -106,6 +106,10 @@ Item {
         if (!automatic || automatic->zMin != -150.0 || automatic->zMax != 150.0
             || automatic->heights.front() != 0.0f || automatic->heights[2] != 1.0f
             || automatic->heights.back() != 0.5f) return 22;
+        const auto samples = std::span<const double>{shortFrame};
+        const auto segmented = prepareSurface(samples.first(1), axes, 9.0, 9.0, samples.subspan(1));
+        if (!segmented || segmented->zMin != automatic->zMin || segmented->zMax != automatic->zMax
+            || segmented->heights != automatic->heights) return 30;
     }
     const std::vector originalEdges{0.0, 15.0, 40.0};
     std::optional<PreparedSurface> retainedSurface;
