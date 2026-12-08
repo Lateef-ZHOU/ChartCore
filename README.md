@@ -22,15 +22,19 @@ Windows Release、公开头编译及 ChartCore CTest 4/4 通过。热图回归�
 
 ## 2026-12-07：径向风热度图（用户定）
 
-`RadialWindHeatmapItem` 复用 `QuickChartItem` 的两轴映射和裁剪，以 `TimeAxis` 和 `WallClockHistory` 管理时间范围和帧历史。调用 `appendColumn(begin, end, frame)` 提交采集起止时刻与只读 `Array1D<Range>`，各列按实际时间区间铺色。采集区间按顺序接收，允许首尾相接和断档，重叠区间拒收。
+`RadialWindHeatmapItem` 复用 `QuickChartItem` 的两轴映射和裁剪，以 `TimeAxis` 和 `WallClockHistory` 管理时间范围和帧历史。调用 `appendColumn(begin, end, frame)` 提交采集起止时刻与只读 `Array1D<Range>`。采集区间按顺序接收，允许首尾相接和断档，重叠区间拒收。
 
 热图使用功率谱、径向风和 CNR 共用的通道规格。图窗创建时接收初始 `rangeMask`、可见门数和坐标，遮蔽后以首个可见门为 0 m。`rangeStop` 给出最后一门起点，`lastGateEnd` 给出该门的实际终点在图上的坐标。均匀轴可用固定门宽算出终点，表轴由通道向 `DAQChartSpecification::make()` 提供实际末门终点，规格会应用同一原点偏移。
 
-每格沿横纵两轴独立填满，边线和留缝均为零。颜色表示径向风速绝对值，缺测和时间断档保留背景。色标上限 `maximumSpeed` 默认 24 m/s，`capacity` 控制保留列数，`intervalSeconds` 给出空图时间跨度。Qt 调用入口和帧类型登记由具体通道提供。
+时间桶沿用风羽图的 `binX()`，按画布宽度和时间跨度选择 2 的幂档位，以 epoch 对齐。每桶宽度至少 16 个逻辑像素，贴在视口边缘的桶仍用完整时间范围取数。每门按采集区间与该桶的重叠时长平均径向风速绝对值，有观测就填满整个桶，缺测或空桶留白。只有同一帧参与的一串桶合为一列，纵向按实际斜距门铺满，格子无边线。
+
+色标上限 `maximumSpeed` 默认 24 m/s，`capacity` 控制保留帧数，`intervalSeconds` 给出空图时间跨度。Qt 调用入口和帧类型登记由具体通道提供。
 
 2026-12-08：热图着色节点使用 `QSGMaterial::NoBatching` 直接绘制无索引顶点。Qt 6.11.2 在 D3D11 的合批路径会用 16 位索引，单节点顶点超过范围时后段色块会截断。离屏 D3D11 验证覆盖 40 列及 300 列、每列 388 门，检查全幅、平移、缩放及断档留白。
 
 Windows MSVC Release 构建、公开头独立编译和 CTest 4/4 通过。合成用例检查均匀轴和表轴的静态遮蔽、归零与末门终点，以及不等门宽、不等时宽、相邻边界、缺测留白、正负同色和历史覆盖后的帧释放。
+
+2026-12-08 分桶验证：Windows MSVC Release、公开头编译和 CTest 4/4 通过。回归覆盖超过 3 秒的单帧、按重叠时长聚合、短缝随分辨率显示、整桶留白和边缘裁剪。40 帧、每帧 388 门的用例在 160 像素宽的绘图区合成 10 列。
 
 ## 2026-12-07：角度图历史（用户定）
 

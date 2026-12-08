@@ -123,6 +123,7 @@ class HeatmapProbe final : public RadialWindHeatmapItem
 public:
     explicit HeatmapProbe(const QVariantMap &config) : RadialWindHeatmapItem(config) {}
     using RadialWindHeatmapItem::drawMarks;
+    void setTimeView(double lo, double hi) { xAxis_.lo = lo; xAxis_.hi = hi; }
 };
 static_assert(StationaryObject<HeatmapProbe>);
 using FixedFrame = TimedArray1D<FixedRange>;
@@ -246,6 +247,38 @@ static void radialWindHeatmap()
     check(chart.appendColumn(at(6), at(7), next) && firstLifetime.expired() && chart.xAxis().lo == 1.0,
         "overwriting the oldest acquisition releases its frame and advances the time bounds");
 
+    HeatmapProbe binned(withHeatmapOptions(sharedSpec));
+    binned.setSize({188, 500}); // 112 px 绘图区内显示 7 秒，时间桶宽为 1 秒。
+    const QRectF binPlot(0, 0, 112, 200);
+    const auto atMs = [](int ms) { return RxTime{} + std::chrono::milliseconds(ms); };
+    check(binned.appendColumn(at(0), atMs(3200), makeFrame(-6.0, missing, 0.0))
+        && binned.appendColumn(atMs(3600), at(4), makeFrame(18.0, 12.0, 0.0))
+        && binned.appendColumn(at(6), at(7), makeFrame(14.0, 12.0, 0.0)),
+        "heatmap accepts long and irregularly spaced frames");
+    QSGNode binClip;
+    check(binned.drawMarks(&binClip, 0, binPlot) == 1, "pixel buckets are drawn");
+    const auto *binnedGeometry = static_cast<const QSGGeometryNode *>(binClip.firstChild())->geometry();
+    const auto bucketColor = [binnedGeometry](int cell) {
+        const auto &v = binnedGeometry->vertexDataAsColoredPoint2D()[cell * 6];
+        return std::array{v.r, v.g, v.b, v.a};
+    };
+    const auto bucketX = [binnedGeometry](int cell, int vertex) {
+        return binnedGeometry->vertexDataAsColoredPoint2D()[cell * 6 + vertex].x;
+    };
+    check(binnedGeometry->vertexCount() == 48 && bucketX(0, 0) == 0 && bucketX(0, 1) == 48
+        && bucketX(2, 0) == 48 && bucketX(2, 1) == 64 && bucketX(5, 0) == 96,
+        "single-frame buckets merge, a short gap fills in the shared bucket, and empty buckets stay blank");
+    const auto sharedColor = bucketColor(2);
+    check(sharedColor == bucketColor(5) && bucketColor(3) == bucketColor(6) && sharedColor != bucketColor(0),
+        "the shared bucket weights absolute speeds by observed duration and excludes missing values");
+    binned.setTimeView(3.25, 7.0);
+    check(binned.drawMarks(&binClip, 0, binPlot) == 1 && binnedGeometry->vertexCount() == 36
+        && bucketX(0, 0) < 0 && bucketX(0, 1) > 0 && bucketColor(0) == sharedColor,
+        "a partly visible bucket keeps its full time range and color when the view clips an earlier sample");
+    binned.setTimeView(3.125, 3.875); // 放大后换到 0.125 秒档，原来的短缝能容下空桶。
+    check(binned.drawMarks(&binClip, 0, binPlot) == 1 && binnedGeometry->vertexCount() == 30
+        && bucketX(0, 1) < bucketX(2, 0), "zooming in reveals a gap once it contains a whole empty bucket");
+
     const auto linearSpec = DAQChartSpecification::make<FixedRange, FixedRange>(-30, 30, 100.0, 1);
     HeatmapProbe linear(withHeatmapOptions(linearSpec));
     linear.setSize({800, 500});
@@ -269,6 +302,10 @@ static void radialWindHeatmap()
     check(largeNode->geometry()->vertexCount() == columns * 388 * 6 && largeNode->geometry()->indexCount() == 0
         && largeNode->material()->flags().testFlag(QSGMaterial::NoBatching),
         "heatmap above 65535 vertices draws directly without generated 16-bit batch indices");
+    large.setWidth(236); // 160 px 绘图区内显示 40 秒，每四帧共用一个桶。
+    check(large.drawMarks(&largeClip, 0, QRectF(0, 0, 160, 200)) == 1
+        && largeNode->geometry()->vertexCount() == (columns / 4) * 388 * 6,
+        "the narrower view aggregates four consecutive frames per drawn column");
 }
 class Source : public QObject
 {
