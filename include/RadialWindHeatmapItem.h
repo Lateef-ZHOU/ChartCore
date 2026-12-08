@@ -38,7 +38,7 @@ class RadialWindHeatmapItem : public QuickChartItem
 
 public:
     explicit RadialWindHeatmapItem(QQuickItem *parent = nullptr)
-        : QuickChartItem(ChartThinning::kGridCellMinPx, ChartThinning::kGridCellBandExp, parent)
+        : QuickChartItem(4.0, ChartThinning::kGridCellBandExp, parent)
     {
         xAxis_.title = QStringLiteral("时间");
         yAxis_.title = QStringLiteral("斜距 (m)");

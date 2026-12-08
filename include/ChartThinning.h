@@ -22,7 +22,7 @@
 namespace ChartThinning
 {
 
-// 风羽和径向风热图共用的格宽下限与缩放档位。格宽沿用原风羽的约 32.6 个逻辑像素。
+// 默认格宽沿用风羽的约 32.6 个逻辑像素。风羽和热图共用缩放档位。
 inline constexpr double kGridCellMinPx = 30.0 / 0.92;
 inline constexpr int kGridCellBandExp = 2;
 
