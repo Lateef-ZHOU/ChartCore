@@ -45,8 +45,7 @@
 //
 // ── 抽稀：两根轴同一套 ───────────────────────────────────────────────────────────────
 // 抽稀只为**别糊成一团**——全部风羽是一个几何节点、一次 draw call，几万根也不是性能问题。
-// 所以密度没有旋钮：先定一根风羽最少占多少像素（kBarbFootprintMinPx），再由绘图区尺寸现推
-// 能画几根。
+// 由绘图区的尺寸与共用格宽下限确定能画几根。
 //
 // 四步，横向（位置 = 秒）与纵向（位置 = 米）一字不差：
 //   ① 位置落进桶  ② 每桶取**首值**  ③ 画在**桶心**  ④ 空桶不画
@@ -58,12 +57,9 @@
 //   · **空桶不画**：没数据就没风羽，别让插值冒充实测。
 //
 // 桶长是 **2 的幂、锚在绝对零点、所有列共用**（时间锚 epoch，高度锚 0 米）：
-//   · 2 的幂 ⇒ 桶**嵌套**：跨一档，每桶精确裂成两桶 / 两桶精确并成一桶，新画面是旧画面的细化，
-//     不重新洗牌 ⇒ 缩放丝滑。（每轴各自 2 合 1；两轴同时跨档才是 4 合 1。）
+//   · 相邻档位相差 4 倍，跨一档时每轴的桶精确细分或合并。
 //   · 锚零点 ⇒ **平移不抖**：桶边界不随视口走，选中哪几列、哪几门与视口位置无关。
-//   · 取「像素宽 ≥ kBarbCellMinPx 的最小 2^kBandExp 次幂」⇒ 桶的像素宽恒落在一个**档位带**里
-//     （见 kBandExp / kBarbCellMinPx）。「缩小到阈值就合并、放大到阈值就解体」不必单独写，
-//     它是这个式子的结果。
+//   · 取像素宽达到 kGridCellMinPx 的最小 4 的幂，格宽由 QuickChartItem::binX / binY 计算。
 //   · 桶长的单位是**位置的单位**（秒、米），不是「几列」「几门」：列的间隔不规则（任务停停开开
 //     会留下大洞，按列数分桶会让十小时的停机与一分钟的间隔占一样宽），门的高度差每列不同。
 //
@@ -101,7 +97,7 @@ class WindBarbChart : public QuickChartItem
     Q_PROPERTY(QVariantMap configuration READ configuration WRITE setConfiguration REQUIRED)
 public:
     explicit WindBarbChart(QQuickItem *parent = nullptr)
-        : QuickChartItem(kBarbCellMinPx, kBandExp, parent)
+        : QuickChartItem(ChartThinning::kGridCellMinPx, ChartThinning::kGridCellBandExp, parent)
     {
         xAxis_.title = QStringLiteral("时间");
         yAxis_.title = QStringLiteral("高度 (m)");
@@ -371,14 +367,6 @@ private:
         return ChartTicks::decimal(lo, hi, target);
     }
 
-    // ── 档位带宽：相邻两档相差 2^kBandExp 倍 ─────────────────────────────────────────
-    // 改这一个数，档位间隔、像素带宽、格子数区间**全部自洽地跟着变**，别处不用动：
-    //   kBandExp = 1 ⇒ 档位 2 的幂，格子像素边长落在 [cellMin, 2·cellMin)，跨档频繁但幅度小
-    //   kBandExp = 2 ⇒ 档位 4 的幂，落在 [cellMin, 4·cellMin)，跨档减半但一次 4 合 1
-    // 代价：带宽越大，风羽尺寸在带内的摆幅越大（1:4 时 30~120 px），两轴独立取档时
-    // 格子长宽比最坏也差这么多。
-    static constexpr int kBandExp = 2;
-
     // 一根风羽要几个「段」（杆 + 羽毛 / 静风标记），每段 6 个顶点。先数后写，两趟。
     [[nodiscard]] static int barbUnits(double speed)
     {
@@ -503,15 +491,10 @@ private:
     // **30 是用户看实机画面定的**（视觉判断，以看得见的人为准）。它意味着：
     //   · 独占正方形在档位带内是 30~120 px ⇒ 杆长 18.75~75 ⇒ d 恒 ≥ 2.6 px；
     //   · 带的下端低于「数清六根」那条线，落在「分辨得出两根」这一档——换来的是风羽密度。
-    // **嫌糊就调大这个数，嫌稀就调小。** 别去动 kBarbReach 或羽毛几何。
-    static constexpr double kBarbFootprintMinPx = 30.0;
 
     // 格子里归风羽的比例，余下均分到四周当留白（0.92 是用户定的：留白 8%）。
     // 按比例而不按绝对像素：缩放时缝跟着一起放大；给绝对值的话放大后风羽涨、缝不涨，看着就挤。
     static constexpr double kBarbFill = 0.92;
-
-    // 桶的像素边长下限 = 独占正方形下限 / 占比。它与 kBandExp 一起在 ctor 里交给基类当格子政策。
-    static constexpr double kBarbCellMinPx = kBarbFootprintMinPx / kBarbFill; // ≈ 32.6
 
 protected:
     void configure(const QVariantMap &value)

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Array1D.h"
+#include "ChartThinning.h"
 #include "ChartTicks.h"
 #include "ChartTypes.h"
 #include "DAQChartSpecification.h"
@@ -22,10 +23,12 @@
 #include <limits>
 #include <memory>
 #include <optional>
+#include <ranges>
+#include <span>
 #include <utility>
 #include <vector>
 
-// 按视口像素划分时间桶，每行为通道给出的斜距门。Qt 数据入口由具体通道提供。
+// 按像素在时间和斜距上抽稀，每个桶以首值铺色。Qt 数据入口由具体通道提供。
 class RadialWindHeatmapItem : public QuickChartItem
 {
     Q_OBJECT
@@ -34,7 +37,8 @@ class RadialWindHeatmapItem : public QuickChartItem
     Q_PROPERTY(QVariantMap configuration READ configuration WRITE setConfiguration REQUIRED)
 
 public:
-    explicit RadialWindHeatmapItem(QQuickItem *parent = nullptr) : QuickChartItem(16.0, 1, parent)
+    explicit RadialWindHeatmapItem(QQuickItem *parent = nullptr)
+        : QuickChartItem(ChartThinning::kGridCellMinPx, ChartThinning::kGridCellBandExp, parent)
     {
         xAxis_.title = QStringLiteral("时间");
         yAxis_.title = QStringLiteral("斜距 (m)");
@@ -178,8 +182,6 @@ private:
     using Column = WallClockElement<ColumnData>;
     using History = WallClockHistory<Column>;
     static constexpr int kVerticesPerCell = 6;
-    // 每帧至多形成一段独占桶，每个共用桶里至少结束一帧。
-    static constexpr int kTimeCellsPerFrame = 2;
 
     void configure(const QVariantMap &value)
     {
@@ -205,7 +207,7 @@ private:
         bool validStart = false;
         const double start = value.value("rangeStart").toDouble(&validStart);
         if (rows < 1 || rangeMask < 0
-            || rows > std::numeric_limits<int>::max() / kVerticesPerCell / kTimeCellsPerFrame / capacity
+            || rows > std::numeric_limits<int>::max() / kVerticesPerCell / capacity
             || !validStart || !validEnd || (rangeMask > 0 && start != 0.0))
             return false;
 
@@ -266,93 +268,52 @@ private:
     [[nodiscard]] static QColor colorAt(double fraction)
     { return QColor::fromHsvF(static_cast<float>((240.0 / 360.0) * (1.0 - fraction)), 0.85f, 0.95f); }
 
-    [[nodiscard]] int fillVisibleCells(QSGGeometry &geometry, const QRectF &plot) const
+    [[nodiscard]] int fillVisibleCells(QSGGeometry &geometry, const QRectF &plot)
     {
         if (!history_ || history_->empty() || plot.isEmpty() || !(xAxis_.span() > 0.0) || !(yAxis_.span() > 0.0))
             return 0;
 
-        // 极近的视口中，桶长至少为 epoch 秒在该处的浮点间距，保证桶号能递增。
-        const double maxTime = std::max(std::abs(xAxis_.lo), std::abs(xAxis_.hi));
-        const double timeStep = std::nextafter(maxTime, std::numeric_limits<double>::infinity()) - maxTime;
-        const double binWidth = std::max(binX(xAxis_.span()), timeStep);
-        const auto binOf = [binWidth](double time) { return std::floor(time / binWidth); };
-        const double firstBin = binOf(xAxis_.lo);
-        const double lastBin = std::ceil(xAxis_.hi / binWidth);
+        const double binSec = binX(xAxis_.span());
+        const double binM = binY(yAxis_.span());
+        const auto times = std::views::iota(std::size_t{0}, history_->size())
+            | std::views::transform([this](std::size_t i) { return seconds(history_->at(i).begin); });
+        ChartThinning::thinIrregular(times, xAxis_.lo, xAxis_.hi, binSec, 1, columnPick_);
 
-        // 边缘一桶也按完整区间取数据，平移时交给父类裁剪。
-        const auto firstColumn = std::upper_bound(history_->begin(), history_->end(), firstBin * binWidth,
-            [](double left, const Column &column) { return left < seconds(column); });
-        const auto lastColumn = std::lower_bound(firstColumn, history_->end(), lastBin * binWidth,
-            [](const Column &column, double right) { return seconds(column.begin) < right; });
-        const auto firstGate = std::max<std::ptrdiff_t>(0,
-            std::upper_bound(gateEdges_.begin(), gateEdges_.end(), yAxis_.lo) - gateEdges_.begin() - 1);
-        const auto lastGate = std::min(static_cast<std::ptrdiff_t>(gateEdges_.size() - 1),
-            std::lower_bound(gateEdges_.begin(), gateEdges_.end(), yAxis_.hi) - gateEdges_.begin());
-        if (firstColumn == lastColumn || firstGate >= lastGate)
-            return 0;
+        const auto starts = std::span<const double>(gateEdges_).first(gateEdges_.size() - 1);
+        if (gateSpacing_ > 0.0)
+            ChartThinning::thinUniform(starts.front(), gateSpacing_, static_cast<int>(starts.size()),
+                                      yAxis_.lo, yAxis_.hi, binM, 1, gatePick_);
+        else
+            ChartThinning::thinIrregular(starts, yAxis_.lo, yAxis_.hi, binM, 1, gatePick_);
 
-        const double timeCells = std::min(lastBin - firstBin,
-            kTimeCellsPerFrame * static_cast<double>(lastColumn - firstColumn));
-        const auto vertexLimit = static_cast<int>(timeCells) * static_cast<int>(lastGate - firstGate) * kVerticesPerCell;
+        const auto vertexLimit = static_cast<int>(columnPick_.size() * gatePick_.size() * kVerticesPerCell);
         if (vertexLimit > geometry.vertexCount())
             geometry.allocate(vertexLimit);
         auto *vertices = geometry.vertexDataAsColoredPoint2D();
 
-        std::vector<float> gatePixels;
-        gatePixels.reserve(static_cast<std::size_t>(lastGate - firstGate + 1));
-        for (auto gate = firstGate; gate <= lastGate; ++gate)
-            gatePixels.push_back(static_cast<float>(yAxis_.toPixel(gateEdges_[gate], plot.bottom(), plot.top())));
-        const auto firstValue = static_cast<std::size_t>(rangeMask_ + firstGate);
-
+        const auto bucketStart = [](double position, double width) { return std::floor(position / width) * width; };
+        const auto mask = static_cast<std::size_t>(rangeMask_);
         int written = 0;
-        const auto paint = [&](double from, double to, const auto &speedAt) {
+        for (const int index : columnPick_) {
+            const auto &column = history_->at(static_cast<std::size_t>(index));
+            const double from = bucketStart(seconds(column.begin), binSec);
+            const double to = from + binSec;
+            if (to <= xAxis_.lo || from >= xAxis_.hi) continue;
             const auto left = static_cast<float>(xAxis_.toPixel(from, plot.left(), plot.right()));
             const auto right = static_cast<float>(xAxis_.toPixel(to, plot.left(), plot.right()));
-            if (!(right > left)) return;
-            for (std::size_t i = 1; i < gatePixels.size(); ++i) {
-                const float bottom = gatePixels[i - 1], top = gatePixels[i];
-                const double speed = speedAt(firstValue + i - 1);
-                if (std::isfinite(speed) && bottom > top) {
-                    const auto color = colorAt(std::min(speed / maximumSpeed_, 1.0));
-                    writeCell(vertices + written, left, right, top, bottom, color);
-                    written += kVerticesPerCell;
-                }
+            for (const int gate : gatePick_) {
+                const auto row = static_cast<std::size_t>(gate);
+                const double low = bucketStart(starts[row], binM);
+                const double high = low + binM;
+                if (high <= yAxis_.lo || low >= yAxis_.hi) continue;
+                const double value = column.values[mask + row];
+                if (!std::isfinite(value)) continue;
+                const auto top = static_cast<float>(yAxis_.toPixel(high, plot.bottom(), plot.top()));
+                const auto bottom = static_cast<float>(yAxis_.toPixel(low, plot.bottom(), plot.top()));
+                const auto color = colorAt(std::min(std::abs(value) / maximumSpeed_, 1.0));
+                writeCell(vertices + written, left, right, top, bottom, color);
+                written += kVerticesPerCell;
             }
-        };
-
-        std::vector<std::pair<const double *, double>> overlaps;
-        auto column = firstColumn;
-        for (double bin = firstBin; bin < lastBin && column != lastColumn;) {
-            bin = std::max(bin, binOf(seconds(column->begin)));
-            const auto next = column + 1;
-            const double nextBin = next == lastColumn ? lastBin : binOf(seconds(next->begin));
-            const double singleEnd = std::min(std::ceil(seconds(*column) / binWidth), nextBin);
-            if (bin < singleEnd) {
-                // 朝同一帧取值的连续桶合并成一列，放大长帧时也只画一份门。
-                paint(bin * binWidth, singleEnd * binWidth,
-                      [&](std::size_t gate) { return std::abs(column->values[gate]); });
-                bin = singleEnd;
-            } else {
-                const double from = bin * binWidth;
-                const double to = (bin + 1.0) * binWidth;
-                overlaps.clear();
-                for (auto part = column; part != lastColumn && seconds(part->begin) < to; ++part)
-                    overlaps.emplace_back(part->values.get(),
-                        std::min(to, seconds(*part)) - std::max(from, seconds(part->begin)));
-                paint(from, to, [&](std::size_t gate) {
-                    double observed = 0.0, mean = 0.0;
-                    for (const auto &[values, duration] : overlaps) {
-                        if (const double speed = std::abs(values[gate]); std::isfinite(speed)) {
-                            observed += duration;
-                            mean = std::lerp(mean, speed, duration / observed);
-                        }
-                    }
-                    return observed > 0.0 ? mean : std::numeric_limits<double>::quiet_NaN();
-                });
-                ++bin;
-            }
-            while (column != lastColumn && seconds(*column) <= bin * binWidth)
-                ++column;
         }
         return written;
     }
@@ -378,6 +339,8 @@ private:
     int rangeMask_ = 0;
     double gateSpacing_ = 0.0;
     double maximumSpeed_ = 24.0;
+    std::vector<int> columnPick_;
+    std::vector<int> gatePick_;
 };
 
 static_assert(StationaryObject<RadialWindHeatmapItem>);

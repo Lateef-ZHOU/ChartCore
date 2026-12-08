@@ -22,6 +22,10 @@
 namespace ChartThinning
 {
 
+// 风羽和径向风热图共用的格宽下限与缩放档位。格宽沿用原风羽的约 32.6 个逻辑像素。
+inline constexpr double kGridCellMinPx = 30.0 / 0.92;
+inline constexpr int kGridCellBandExp = 2;
+
 // 不规整序列：吐出活下来的**下标**。
 //   positions 只读位置序列（也接受惰性位置视图）；NaN 表示断点，连着的断点只吐一个。
 //   perBin    1 = 每桶留首个（图元各自独立，如风羽）；2 = 留首末（图元要连成线，如折线）。
