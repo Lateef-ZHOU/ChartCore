@@ -29,7 +29,7 @@
 // 时刻和四个角保存在同一条样本里。世界角缺席（反解够不着）传 NaN，曲线在该处断开。
 //
 // · 纵轴固定 0～360°；横轴使用保留样本的首末时刻。没有控件条。
-// · 投喂：append(到料时刻, 四个角)，来一点收一点，**本图不限频**（铭辰的回显是 100 Hz，原样进来）。
+// · 投喂：append(到料时刻, 四个角)。配置采样间隔时，按原始时刻从回显中取点。
 //   SeriesChart 按下标读取定长环中的样本并抽稀。
 // · 悬停：吸附到最近的采样点，竖线 + 读数框同时显示该时刻的四个值。
 // · QML 直接创建绘制器、接入采样；本类独持曲线历史与手势状态。
@@ -61,7 +61,8 @@ public:
     }
     QVariantMap configuration() const
     {
-        return {{"capacity", capacity_}, {"intervalSeconds", timeAxis_.intervalSeconds()}};
+        return {{"capacity", capacity_}, {"intervalSeconds", timeAxis_.intervalSeconds()},
+                {"sampleIntervalMs", static_cast<int>(sampleInterval_.count())}};
     }
     void setConfiguration(const QVariantMap &value)
     {
@@ -75,6 +76,9 @@ public:
     // [主] 写入一个采样（°）；横轴使用 double 秒属于本绘图器的内部表示。
     Q_INVOKABLE void append(const RxTime at, const double pan, const double tilt, const double azimuth, const double elevation)
     {
+        if (sampleInterval_.count() > 0 && !history_->empty()
+            && at - static_cast<const RxTime &>(history_->back()) < sampleInterval_)
+            return;
         if (history_->append({at, {pan, tilt, azimuth, elevation}}))
             dataChanged();
     }
@@ -180,13 +184,15 @@ private:
     {
         const double interval = value.value("intervalSeconds").toDouble();
         const int capacity = value.value("capacity").toInt();
-        if (!std::isfinite(interval) || interval <= 0 || capacity < 1)
+        const int sampleInterval = value.value("sampleIntervalMs").toInt();
+        if (!std::isfinite(interval) || interval <= 0 || capacity < 1 || sampleInterval < 0)
             qFatal("Invalid angle chart configuration.");
         // 创建期再次配置时保留容量允许的最近样本。
         auto resized = std::make_unique<AngleHistory>(static_cast<std::size_t>(capacity));
         for (const auto &sample : *history_) resized->append(sample);
         history_ = std::move(resized);
         capacity_ = capacity;
+        sampleInterval_ = std::chrono::milliseconds{sampleInterval};
         timeAxis_.initialize(xAxis_, interval, sampleTimeRange());
     }
     const QList<Series> &series() const override
@@ -203,6 +209,7 @@ private:
     TimeAxis timeAxis_;
     std::unique_ptr<AngleHistory> history_ = std::make_unique<AngleHistory>(1);
     int capacity_ = 0;
+    std::chrono::milliseconds sampleInterval_{};
 
     static constexpr double kAngleLo = 0.0;
     static constexpr double kAngleHi = 360.0;

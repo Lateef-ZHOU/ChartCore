@@ -66,5 +66,14 @@ int main(int argc, char **argv)
     const auto resized = configuring.worldHistory(time(2), time(3));
     check(resized->size() == 2 && resized->front().second.azimuth() == 20,
           "creation-time reconfiguration keeps time/value alignment");
+
+    AngleChartItem sampled(QVariantMap{{"capacity", 3}, {"intervalSeconds", 0.1}, {"sampleIntervalMs", 100}});
+    for (int n = 0; n < 32; ++n)
+        sampled.append(time(0) + std::chrono::milliseconds(10 * n), n, n, n, 30);
+    const auto retained = sampled.worldHistory(time(0), time(1));
+    check(retained && retained->size() == 3
+          && retained->front().first == time(0) + std::chrono::milliseconds(100)
+          && retained->back().first == time(0) + std::chrono::milliseconds(300),
+          "100 Hz input is sampled at 10 Hz with the original timestamps and capped history");
     return 0;
 }

@@ -23,9 +23,9 @@
 #include <QQuickItem>
 #include <QSGGeometryNode>
 #include <QSGVertexColorMaterial>
+#include <boost/circular_buffer.hpp>
 
 #include "DataArrays.h"
-#include "WallClockHistory.h"
 #include "ChartThinning.h"
 #include "ChartTicks.h"    // clock / decimal
 #include "QuickChartItem.h"
@@ -109,7 +109,8 @@ public:
     QVariantMap configuration() const
     {
         return {{"heightBins", heightBins_}, {"capacity", capacity_},
-                {"columnSeconds", columnSeconds_}, {"minHeight", emptyHeightBounds_.first},
+                {"columnSeconds", columnSeconds_}, {"historySeconds", static_cast<int>(historyRetention_.count())},
+                {"minHeight", emptyHeightBounds_.first},
                 {"maxHeight", emptyHeightBounds_.second}, {"rangeMask", rangeMask_}};
     }
     void setConfiguration(const QVariantMap &value)
@@ -149,6 +150,7 @@ protected:
     virtual std::span<const std::optional<LinAlg::ColumnVector<3>>> columnValues(int i) const = 0;
     virtual void resetHistory(std::size_t capacity) = 0;
     int minimumLayers() const { return heightBins_; }
+    [[nodiscard]] std::chrono::seconds historyRetention() const { return historyRetention_; }
     // 绘图遮蔽：图上第 0 门对应模型第 rangeMask 门。
     [[nodiscard]] int rangeMask() const { return rangeMask_; }
     [[nodiscard]] TimeAxis::SampleRange sampleTimeRange() const
@@ -517,16 +519,19 @@ protected:
         const int bins = value.value("heightBins").toInt();
         const int capacity = value.value("capacity").toInt();
         const double column = value.value("columnSeconds").toDouble();
+        const int historySeconds = value.value("historySeconds").toInt();
         const double minHeight = value.value("minHeight", 0.0).toDouble();
         const double maxHeight = value.value("maxHeight").toDouble();
         const double heightSpan = maxHeight - minHeight;
         const int mask = value.value("rangeMask").toInt();
-        if (bins < 1 || mask < 0 || capacity < 1 || !std::isfinite(column) || !std::isfinite(heightSpan)
+        if (bins < 1 || mask < 0 || capacity < 1 || historySeconds < 0
+            || !std::isfinite(column) || !std::isfinite(heightSpan)
             || column <= 0 || heightSpan < 0)
             qFatal("Invalid wind barb configuration.");
         heightBins_ = bins;
         rangeMask_ = mask;
         columnSeconds_ = column;
+        historyRetention_ = std::chrono::seconds{historySeconds};
         emptyHeightBounds_ = heightSpan == 0.0
             ? bucketed(minHeight, maxHeight, 1.0) : std::pair{minHeight, maxHeight};
         capacity_ = capacity;
@@ -542,6 +547,7 @@ private:
     int heightBins_ = 1;
     int rangeMask_ = 0; // 绘图遮蔽：图上第 0 门对应模型第 rangeMask 门
     double columnSeconds_ = 1;
+    std::chrono::seconds historyRetention_{};
     std::pair<double, double> emptyHeightBounds_{0.0, 1.0};
 
     // 本帧选中的列 / 当前这一列选中的门（都是每桶首值）。只在 drawMarks 里用，clear() 复用容量、
@@ -592,27 +598,33 @@ public:
         }
         else if (!(profile->scale > 0.0) || !std::isfinite(heightAt(*profile, values.size() - 1))) return;
         const RxTime at = *profile;
-        if (!history_->append({at, std::move(profile)})) return;
+        if (!history_.empty() && at <= static_cast<const RxTime &>(*history_.back())) return;
+        history_.push_back(std::move(profile));
+        if (const auto retention = historyRetention(); retention.count() > 0) {
+            const auto cutoff = at - retention;
+            while (static_cast<const RxTime &>(*history_.front()) < cutoff)
+                history_.pop_front();
+        }
         dataChanged();
     }
 protected:
-    int columnCount() const override { return static_cast<int>(history_->size()); }
-    RxTime columnTime(int i) const override { return history_->at(i); }
-    double columnStart(int i) const override { return heightAt(*history_->at(i), static_cast<std::size_t>(rangeMask())); }
+    int columnCount() const override { return static_cast<int>(history_.size()); }
+    RxTime columnTime(int i) const override { return *history_.at(i); }
+    double columnStart(int i) const override { return heightAt(*history_.at(i), static_cast<std::size_t>(rangeMask())); }
     double columnStep(int i) const override
     {
-        if constexpr (uniformGrid) return history_->at(i)->step();
+        if constexpr (uniformGrid) return history_.at(i)->step();
         else return 0.0;
     }
     double columnHeightScale(int i) const override
     {
         if constexpr (uniformGrid) return 0.0;
-        else return history_->at(i)->scale;
+        else return history_.at(i)->scale;
     }
     double columnBase(int i) const override
     {
         const int mask = rangeMask();
-        return mask == 0 ? 0.0 : heightAt(*history_->at(i), static_cast<std::size_t>(mask));
+        return mask == 0 ? 0.0 : heightAt(*history_.at(i), static_cast<std::size_t>(mask));
     }
     std::span<const double> rangeEdges() const override
     {
@@ -620,9 +632,12 @@ protected:
         else return std::span<const double>(Frame::axis.edges).subspan(rangeMask());
     }
     std::span<const std::optional<LinAlg::ColumnVector<3>>> columnValues(int i) const override
-    { return history_->at(i)->values().subspan(rangeMask()); }
-    void resetHistory(std::size_t capacity) override { history_ = std::make_unique<History>(capacity); }
+    { return history_.at(i)->values().subspan(rangeMask()); }
+    void resetHistory(std::size_t capacity) override
+    {
+        history_.clear();
+        history_.set_capacity(capacity);
+    }
 private:
-    using History = WallClockHistory<WallClockElement<std::shared_ptr<const Frame>>>;
-    std::unique_ptr<History> history_; // 构造期间由 configure → resetHistory 按实际容量分配。
+    boost::circular_buffer<std::shared_ptr<const Frame>> history_; // 帧本身含墙钟时刻。
 };

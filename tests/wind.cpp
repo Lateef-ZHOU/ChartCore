@@ -430,6 +430,19 @@ int main(int argc, char **argv)
               "wind history resumes above last accepted timestamp");
     }
     {
+        auto config = barbConfig();
+        config.insert("historySeconds", 24 * 60 * 60);
+        BarbProbe item(config);
+        auto first = frame(now, 10);
+        std::weak_ptr<const ChartFrameFixture> expired = first;
+        item.appendColumn(first);
+        first.reset();
+        item.appendColumn(frame(now + std::chrono::seconds(1), 20));
+        item.appendColumn(frame(now + std::chrono::hours(24) + std::chrono::seconds(1), 30));
+        check(item.columnCount() == 2 && item.columnStart(0) == 20 && expired.expired(),
+              "wind history releases frames older than 24 hours and keeps the exact boundary");
+    }
+    {
         const auto geometry = [](const std::optional<LinAlg::ColumnVector<3>> &wind) {
             BarbProbe item(QVariantMap{{"heightBins", 1}, {"capacity", 22},
                 {"columnSeconds", 1}, {"maxHeight", 100}});
