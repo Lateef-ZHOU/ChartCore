@@ -253,6 +253,22 @@ static void radialWindHeatmap()
         && linear.yAxis().lo == 0.0 && linear.yAxis().hi == 30.0
         && linear.configuration().value("gateSpacing").toDouble() == 15.0,
         "a masked uniform frame uses shared spacing and includes the full last gate");
+
+    using LargeRange = LinearMapping<0.0, 15.0, 388>;
+    constexpr int columns = 40;
+    auto largeSpec = withHeatmapOptions(DAQChartSpecification::make<LargeRange, FixedRange>(-30, 30, 100.0));
+    largeSpec.insert("capacity", columns);
+    HeatmapProbe large(largeSpec);
+    large.setSize({800, 500});
+    const auto largeFrame = filled<Array1D<LargeRange>>(12.0);
+    for (int column = 0; column < columns; ++column)
+        check(large.appendColumn<LargeRange>(at(column), at(column + 1), largeFrame), "large heatmap accepts each column");
+    QSGNode largeClip;
+    check(large.drawMarks(&largeClip, 0, plot) == 1, "full history stays in a single geometry node");
+    const auto *largeNode = static_cast<const QSGGeometryNode *>(largeClip.firstChild());
+    check(largeNode->geometry()->vertexCount() == columns * 388 * 6 && largeNode->geometry()->indexCount() == 0
+        && largeNode->material()->flags().testFlag(QSGMaterial::NoBatching),
+        "heatmap above 65535 vertices draws directly without generated 16-bit batch indices");
 }
 class Source : public QObject
 {

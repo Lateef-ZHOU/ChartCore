@@ -128,7 +128,10 @@ protected:
             geometry->setDrawingMode(QSGGeometry::DrawTriangles);
             node->setGeometry(geometry);
             node->setFlag(QSGNode::OwnsGeometry);
-            node->setMaterial(new QSGVertexColorMaterial);
+            auto *material = new QSGVertexColorMaterial;
+            // Qt 合批会为整张热图生成 16 位索引，超过 65535 个顶点后索引会回绕。
+            material->setFlag(QSGMaterial::NoBatching);
+            node->setMaterial(material);
             node->setFlag(QSGNode::OwnsMaterial);
             clip->appendChildNode(node);
         }
